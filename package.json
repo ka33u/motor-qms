@@ -1,0 +1,26 @@
+{
+  "name": "motor-qms",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "start": "bash scripts/start.sh",
+    "e2e": "node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "antd": "6.3.7",
+    "jsqr": "1.4.0",
+    "lucide-react": "1.31.0",
+    "qrcode": "1.5.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "playwright": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "8.2.2"
+  }
+}

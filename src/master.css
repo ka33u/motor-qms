@@ -1,0 +1,170 @@
+.ma-page {
+  min-width: 0;
+  line-height: 1.55;
+}
+.ma-switch {
+  display: flex;
+  padding: 4px;
+  background: #f2f5f9;
+  border-radius: 9px;
+  gap: 3px;
+  max-width: 100%;
+}
+.ma-switch button {
+  padding: 6px 13px;
+  font-size: 14px;
+  border-radius: 6px;
+  color: #52657b;
+}
+.ma-switch button[aria-pressed='true'] {
+  color: #155bdb;
+  background: #fff;
+  font-weight: 550;
+  box-shadow: 0 1px 4px #10223e1a;
+}
+.ma-filter > .ant-input-affix-wrapper {
+  width: min(100%, 350px);
+}
+.ma-filter .ant-select {
+  width: 148px;
+}
+.ma-note,
+.ma-detail dt {
+  font-size: 13px;
+  color: #63758c;
+}
+.ma-grid {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.ma-grid th {
+  background: #f6f8fb;
+  font-size: 13px;
+  color: #53667e;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.ma-grid td,
+.ma-grid th {
+  padding: 13px 12px;
+  border-bottom: 1px solid #e9eff5;
+  overflow-wrap: anywhere;
+  max-width: 260px;
+}
+.ma-grid td .toolbar {
+  gap: 10px;
+  min-width: 68px;
+}
+.ma-grid tbody tr:hover {
+  background: #f8fbff;
+}
+.ma-grid button {
+  text-align: left;
+}
+.ma-detail {
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+.ma-detail dl {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 14px 0;
+  border-block: 1px solid #e3e8ef;
+}
+.ma-detail dd {
+  margin: 4px 0 0;
+}
+.ma-fields {
+  display: grid;
+  gap: 0 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+}
+.ma-fields .ant-form-item {
+  min-width: 0;
+  margin-bottom: 15px;
+}
+.ma-file,
+.ma-scan,
+.ma-download {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.ma-file {
+  padding: 20px;
+  background: #f7faff;
+  border: 1px dashed #b6caea;
+  border-radius: 10px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.ma-download,
+.ma-file > svg {
+  color: #155bdb;
+}
+.ma-page .ant-btn-icon {
+  display: flex;
+  align-items: center;
+}
+@media (max-width: 760px) {
+  .ma-switch {
+    width: 100%;
+    gap: 2px;
+  }
+  .ma-switch button {
+    font-size: 13px;
+    padding: 8px 1px;
+    flex: 1;
+    white-space: nowrap;
+  }
+  .ma-fields,
+  .ma-detail dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 10px;
+  }
+  .ma-fields .ant-form-item:has(input[type='datetime-local']) {
+    grid-column: 1/-1;
+  }
+  .ma-detail dl {
+    row-gap: 12px;
+  }
+  .ma-grid,
+  .ma-grid tbody {
+    display: block;
+    max-width: 100%;
+  }
+  .ma-grid thead {
+    display: none;
+  }
+  .ma-grid tr {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-bottom: 1px solid #e3e8ef;
+    padding: 14px 0;
+  }
+  .ma-grid td {
+    padding: 0;
+    border: 0;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .ma-grid td::before {
+    display: block;
+    content: attr(data-label);
+    font-size: 12px;
+    color: #64748b;
+    margin-bottom: 2px;
+  }
+  .ma-page .ant-btn,
+  .ma-page .ant-select,
+  .ma-page .ant-input-affix-wrapper {
+    min-height: 38px;
+  }
+}

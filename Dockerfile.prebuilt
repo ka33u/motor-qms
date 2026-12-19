@@ -1,0 +1,16 @@
+# Alternative build for hosts that have staged their Linux wheel cache and compiled UI.
+ARG IMAGE_PREFIX=
+FROM ${IMAGE_PREFIX}python:3.14-slim-trixie
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data TZ=Asia/Shanghai
+COPY requirements.lock ./
+COPY .local/linux-wheels /wheels
+RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.lock && useradd -u 10001 --create-home qms && mkdir /data && chown qms:qms /data
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY server ./server
+COPY scripts ./scripts
+COPY dist ./dist
+USER qms
+EXPOSE 8820
+CMD ["sh","-c","umask 077 && alembic upgrade head && exec python -m uvicorn server.main:app --host 0.0.0.0 --port 8820"]

@@ -1,0 +1,44 @@
+name: motor-qms
+services:
+  db:
+    image: ${IMAGE_PREFIX:-}postgres:16-bookworm
+    environment:
+      POSTGRES_USER: qms
+      POSTGRES_DB: quality
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?configure POSTGRES_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - database:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U qms -d quality"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  app:
+    build:
+      context: .
+      dockerfile: ${APP_DOCKERFILE:-Dockerfile}
+      args:
+        IMAGE_PREFIX: ${IMAGE_PREFIX:-}
+    environment:
+      DATABASE_URL: postgresql+psycopg://qms:${POSTGRES_PASSWORD}@db:5432/quality
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      TRIAL_TEXT_EXTENSIONS: ${TRIAL_TEXT_EXTENSIONS:-.dat}
+    ports:
+      - "127.0.0.1:${QMS_PORT:-8820}:8820"
+    volumes:
+      - originals:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","python","-c","from urllib.request import urlopen; urlopen('http://127.0.0.1:8820/api/health',timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+volumes:
+  database:
+  originals:

@@ -1,0 +1,7 @@
+https://qms.factory.internal {
+	tls internal
+	request_body {
+		max_size 32MB
+	}
+	reverse_proxy 127.0.0.1:8820
+}

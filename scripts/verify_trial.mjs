@@ -1,0 +1,68 @@
+// Non-destructive smoke check of the simulated trial. No inspection or attachment writes.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+const origin = 'http://127.0.0.1:8820'
+const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' })
+try {
+  const p = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    baseURL: origin,
+    locale: 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
+  })
+  const errors = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  const health = await (await p.request.get('/api/health')).json()
+  assert.equal(health.status, 'ok')
+  await p.goto('/')
+  await p.getByPlaceholder('请输入账号').waitFor()
+  await p.screenshot({ path: '.local/login.png' })
+  await p.getByPlaceholder('请输入账号').fill('admin')
+  await p.getByPlaceholder('请输入密码').fill(process.env.DEMO_PASSWORD)
+  await p.getByRole('button', { name: '登录系统' }).click()
+  await p.getByText('模拟数据').waitFor()
+  await p.getByText('最近检验记录').waitFor()
+  await p.screenshot({ path: '.local/trial-home.png' })
+  await p.getByRole('button', { name: 'B-1208', exact: true }).click()
+  await p.getByText('曾装后拆下', { exact: true }).first().waitFor()
+  const count = await p.locator('.mt-table tbody tr').count()
+  assert.equal(count, 3)
+  await p.screenshot({ path: '.local/trial-trace.png', fullPage: true })
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.screenshot({ path: '.local/trial-phone.png' })
+  const lastMotor = p.locator('.mt-table tbody tr').last()
+  await lastMotor.scrollIntoViewIfNeeded()
+  assert.ok(await p.evaluate(() => window.scrollY > 0))
+  assert.ok(await lastMotor.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight + 1))
+  assert.equal(await p.locator('.mt-summary').count(), 1)
+  await p.screenshot({ path: '.local/trial-phone-motors.png' })
+  await p.goto('/#/trace/F-55-001')
+  await p.locator('.mt-tree').getByText('S-001').first().waitFor()
+  const timeline = await p.locator('.mt-timeline li').count()
+  assert.ok(timeline >= 3)
+  if (process.env.CHECK_HD02) {
+    await p.setViewportSize({ width: 1440, height: 960 })
+    await p.goto('/#/templates')
+    await p.getByRole('button', { name: '从部件原表新建' }).click()
+    await p.getByText('本机原表').waitFor()
+    const catalog = await (await p.request.get('/api/hd02/catalog')).json()
+    const rowsFor = (name) => catalog.sheets.find((s) => s.name === name).items.length
+    await p.getByText(new RegExp(catalog.populated + ' 张含项目.*' + catalog.item_count + ' 项')).waitFor()
+    assert.equal(await p.locator('.hd-preview tbody tr').count(), rowsFor('转轴'))
+    await p.waitForTimeout(400)
+    await p.screenshot({ path: '.local/trial-original-form.png' })
+    await p
+      .locator('.hd-shortcuts button')
+      .filter({ hasText: /轴\s*承/ })
+      .click()
+    assert.equal(await p.locator('.hd-preview tbody tr').count(), rowsFor('轴承'))
+    await p.setViewportSize({ width: 390, height: 844 })
+    await p.screenshot({ path: '.local/trial-original-form-mobile.png' })
+    console.log('Trial mapping available in read-only preview')
+  }
+  await p.request.post('/api/logout')
+  assert.deepEqual(errors, [])
+  console.log('Trial ready', health, 'reverse rows', count, 'timeline', timeline)
+} finally {
+  await browser.close()
+}
