@@ -1,6 +1,10 @@
+import os
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DataError, IntegrityError
@@ -9,7 +13,14 @@ from . import admin, core, files, hd02, imports, inspection, master, objects, tr
 from .core import ROOT
 from .files import LIMIT
 
-app = FastAPI(title="电机检验与质量追溯系统", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app):
+    admin.recover_exports()
+    yield
+
+
+app = FastAPI(title="电机检验与质量追溯系统", version="1.1.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -34,6 +45,15 @@ async def protect(request: Request, call_next):
     return response
 
 
+@app.exception_handler(RequestValidationError)
+async def redact_credentials(req, exc):
+    if req.url.path.startswith(("/api/login", "/api/account", "/api/people")):
+        # Validation errors can otherwise contain the original payload, including passwords.
+        fields = [{"loc": list(error["loc"]), "type": error["type"]} for error in exc.errors()]
+        return JSONResponse({"detail": fields}, 422)
+    return await request_validation_exception_handler(req, exc)
+
+
 @app.exception_handler(IntegrityError)
 async def conflict(req, exc):
     return JSONResponse({"detail": "编号重复、关联失效或位置冲突，请刷新后核对"}, 409)
@@ -47,4 +67,7 @@ async def invalid(req, exc):
 for mod in [core, files, hd02, inspection, imports, objects, trace, master, admin]:
     app.include_router(mod.router, prefix="/api")
 
-app.mount("/", StaticFiles(directory=ROOT / "dist", html=True, check_dir=False))
+frontend = ROOT / "dist"
+if core.engine.url.database.startswith("quality_test") and os.getenv("QMS_TEST_UI") == "1":
+    frontend = ROOT / ".local" / "test-ui"
+app.mount("/", StaticFiles(directory=frontend, html=True, check_dir=False))

@@ -1,14 +1,16 @@
 """Template versioning, exact-value judgements, inspection workflow and queries."""
 
+import hashlib
 import json
 import re
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from .core import (
@@ -86,6 +88,14 @@ def _when(value):
         except ValueError:
             raise HTTPException(422, "日期或时间格式错误")
     return dt.astimezone(LOCAL) if dt.tzinfo else dt.replace(tzinfo=LOCAL)
+
+
+def _check_version(data, old, label):
+    """Compare the server timestamp after obtaining the row lock, before writing."""
+    if data is not None and "updated_at" in data:
+        value = data["updated_at"]
+        _check(isinstance(value, (str, datetime)) and value, f"{label}版本无效，请刷新", 409)
+        _check(_when(value) == old["updated_at"], f"{label}已被修改，请刷新后核对", 409)
 
 
 def _item(raw, previous=None):
@@ -187,6 +197,7 @@ def _template(db, tid, lock=""):
 def edit_template(tid: int, data: dict, db=DB, user=USER):
     require(user, "supervisor")
     old = _template(db, tid, "FOR UPDATE")
+    _check_version(data, old, "模板")
     _check(old["status"] == "草稿", "仅可编辑草稿模板，请复制后再修改", 409)
     new = one(
         db,
@@ -201,10 +212,11 @@ def edit_template(tid: int, data: dict, db=DB, user=USER):
 
 
 @router.post("/templates/{tid}/{action}")
-def change_template(tid: int, action: str, db=DB, user=USER):
+def change_template(tid: int, action: str, data: dict | None = None, db=DB, user=USER):
     """publish 发布，disable 停用，copy 从任意版本创建下一版本的草稿。"""
     require(user, "supervisor")
     old = _template(db, tid, "FOR UPDATE")
+    _check_version(data, old, "模板")
     _check(action in ("publish", "disable", "copy"), "未知模板操作", 404)
     if action == "copy":
         # Serialize version allocation even when two users copy different versions.
@@ -334,17 +346,17 @@ def _judgement(item, raw, label):
     return None, "待判定", "描述项未配置判定规则"
 
 
-def _evaluate(items, data, user, inspected_at, previous=None):
+def _evaluate(items, data, user, inspected_at, previous=None, *, batch=False):
     details = data.get("details", {})
-    samples = _int(_str(details.get("抽样数")) or "1", "抽样数", 1, 100000)
-    if _str(details.get("送检数")):
-        _check(samples <= _int(details["送检数"], "送检数"), "抽样数不得大于送检数")
+    declared = _str(details.get("抽样数"))
+    samples = _int(declared, "抽样数", 1, 100000) if declared else None
     old_by_id = {str(r["id"]): r for r in previous["readings"]} if previous else {}
     by_code = {item["code"]: item for item in items}
     inputs = data.get("readings", [])
     _check(isinstance(inputs, list) and len(inputs) <= 20000, "单张检验单最多 20000 条读数")
     measured = Counter()
-    records, actual_samples, failures = [], set(), []
+    records, sample_lines, failures = [], {}, []
+    item_lines, invalid = {}, set()
     for idx, r in enumerate(inputs, start=1):
         _check(isinstance(r, dict), f"第 {idx} 行读数格式错误")
         code = _str(r.get("item_code"))
@@ -360,13 +372,29 @@ def _evaluate(items, data, user, inspected_at, previous=None):
         if converted is not None:
             _check(value is not None and basis, f"{label} 换算值必须同时填写数字原值和换算依据")
         sample = _str(r.get("sample"))
-        if result not in ("空值", "未测", "不适用"):
-            actual_samples.add(sample)
-            measured[sample, code] += 1
+        point = _str(r.get("point"))
+        has_value = result not in ("空值", "未测", "不适用")
+        # Keep even entirely unmeasured samples in the required-project checks.
+        # Empty optional UI placeholders alone do not create additional samples.
+        if result != "空值" or item["required"]:
+            sample_lines.setdefault(sample, idx)
+            item_lines.setdefault((sample, code), idx)
+        if has_value:
+            if item["point"] and not point:
+                failures.append(f"{label} 请填写测点，模板指定 {item['point']}")
+                invalid.add((sample, code))
+                if result == "合格":
+                    result, reason = "待判定", "缺少指定测点"
+            # Additional points may be recorded but cannot satisfy a required point.
+            if not item["point"] or point == item["point"]:
+                measured[sample, code] += 1
+        elif item["required"]:
+            failures.append(f"{label} 必检项目标记为{result}，请完成实测")
+            invalid.add((sample, code))
         reading = dict(
             item_code=code,
             sample=sample,
-            point=_str(r.get("point")) or item["point"],
+            point=point,
             condition=_str(r.get("condition")),
             raw=source,
             unit=unit,
@@ -400,19 +428,41 @@ def _evaluate(items, data, user, inspected_at, previous=None):
         ):
             reading["measured_by"] = old["measured_by"]
         records.append(reading)
-    if not actual_samples:
+    if not sample_lines:
         failures.append("请填写实测结果")
-    if len(actual_samples) < samples or samples > 1 and "" in actual_samples:
+    elif not any(item["required"] for item in items):
+        observed = {sample for sample, _ in measured}
+        for sample, idx in sample_lines.items():
+            if sample not in observed:
+                failures.append(f"第 {idx} 行：请填写该样件的实测结果")
+                break
+    if (
+        batch
+        and not declared
+        and any(item.get("source_ref", "").startswith("HD/JL-ZL-02") for item in items)
+    ):
+        failures.append("请按实际检验情况填写抽样数，原表样件栏数不能代替抽样数")
+    if _str(details.get("送检数")):
+        _check((samples or len(sample_lines)) <= _int(details["送检数"], "送检数"), "抽样数不得大于送检数")
+    if len(sample_lines) > 1 and "" in sample_lines:
+        failures.append(f"第 {sample_lines['']} 行：多个样件请分别填写样件号")
+    if samples and len(sample_lines) < samples:
         failures.append(f"请填写 {samples} 个样件的独立样件号及读数")
-    if _str(details.get("抽样数")) and len(actual_samples) > samples:
+    if samples and len(sample_lines) > samples:
         failures.append("实际样件数超过填写的抽样数，请核对样件号")
-    sample_keys = sorted(actual_samples or {""})
     for item in items:
         if not item["required"]:
             continue
-        for sample in sample_keys:
-            if measured[sample, item["code"]] < item["repeat"]:
-                failures.append(f"{sample} {item['name']} 需要 {item['repeat']} 个有效读数".strip())
+        for sample, idx in sample_lines.items():
+            key = (sample, item["code"])
+            if key not in invalid and measured[key] < item["repeat"]:
+                idx = item_lines.get(key, idx)
+                point_label = f" 测点 {item['point']}" if item["point"] else ""
+                sample_label = f"样件 {sample} " if sample else ""
+                failures.append(
+                    f"第 {idx} 行：{sample_label}必检项目 {item['name']}{point_label} "
+                    f"需要 {item['repeat']} 个有效读数"
+                )
                 break
     outcomes = {r["result"] for r in records}
     if "不合格" in outcomes:
@@ -496,16 +546,13 @@ def prepare_inspection(db, user, data, previous=None):
         template = next((t for t in candidates if not tid or t["id"] == tid), None)
         _check(template, "所选模板不在当前适用版本内，请重新匹配", 409)
     readings, result, issues = _evaluate(
-        template["items"], {**data, "details": details}, user, when, previous
+        template["items"],
+        {**data, "details": details},
+        user,
+        when,
+        previous,
+        batch=obj["is_batch"] or obj["kind"] == "轴承",
     )
-    if (
-        (obj["is_batch"] or obj["kind"] == "轴承")
-        and any(item.get("source_ref", "").startswith("HD/JL-ZL-02") for item in template["items"])
-        and not _str(details.get("抽样数"))
-    ):
-        issues.append("请按实际检验情况填写抽样数，原表样件栏数不能代替抽样数")
-        if result == "合格":
-            result = "待判定"
     return dict(
         **record,
         template_id=template["id"],
@@ -612,8 +659,67 @@ def create_inspection(db, user, data):
 
 @router.post("/inspections")
 def new_inspection(data: dict, db=DB, user=USER):
+    """可选 client_request_id 为一轮手工建单的 UUID。重试返回已有单据，变更内容返回 409。"""
+    require(user, "inspector", "supervisor")
     _check(not data.get("archive"), "请通过原件归档上传对应文件")
-    return create_inspection(db, user, data)
+    if "client_request_id" not in data:
+        return create_inspection(db, user, data)
+
+    _check(isinstance(data["client_request_id"], str), "建单请求编号必须是 UUID")
+    try:
+        request_id = UUID(data["client_request_id"].strip())
+    except ValueError as exc:
+        raise HTTPException(422, "建单请求编号必须是 UUID") from exc
+    payload = {key: value for key, value in data.items() if key != "client_request_id"}
+    # Hash the original input, before resolving the current template or filling
+    # default timestamps. Preserve sample order, raw values and JSON types.
+    try:
+        body = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
+        digest = hashlib.sha256(body.encode()).hexdigest()
+    except ValueError as exc:
+        raise HTTPException(422, "建单数据包含无效字符或数值") from exc
+
+    # A concurrent retry waits for completion or rollback of the first request.
+    # The full key is checked separately, so lock hash collisions only serialize.
+    execute(
+        db,
+        "SELECT pg_advisory_xact_lock(CAST(:uid AS integer), hashtext(:key))",
+        uid=user["id"],
+        key=str(request_id),
+    )
+    identity = {"uid": user["id"], "rid": request_id}
+    previous = one(
+        db,
+        """SELECT inspection_id,request_sha256 FROM inspection_creation
+           WHERE inspector_id=:uid AND client_request_id=:rid""",
+        **identity,
+    )
+    if previous:
+        # Check current work-order scope even if the account originally created it.
+        doc = _sheet(db, user, previous["inspection_id"], lock=True)
+        if previous["request_sha256"] != digest:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": f"该请求已生成检验单 {doc['no']}，提交内容已变化，请核对原单。",
+                    "inspection_id": doc["id"],
+                    "no": doc["no"],
+                },
+            )
+        return {**doc, "replayed": True}
+
+    doc = create_inspection(db, user, payload)
+    execute(
+        db,
+        """INSERT INTO inspection_creation(inspector_id,client_request_id,request_sha256,inspection_id)
+           VALUES (:uid,:rid,:sha,:iid)""",
+        **identity,
+        sha=digest,
+        iid=doc["id"],
+    )
+    return {**doc, "replayed": False}
 
 
 @router.get("/inspections/{iid}")
@@ -635,8 +741,7 @@ def save_draft(iid: int, data: dict, db=DB, user=USER):
     old = _sheet(db, user, iid, True)
     _owner(user, old)
     _check(old["status"] in ("草稿", "已退回", "仅归档"), "当前单据已锁定，不能编辑", 409)
-    if data.get("updated_at"):
-        _check(_when(data["updated_at"]) == old["updated_at"], "单据已由其他用户修改，请刷新", 409)
+    _check_version(data, old, "单据")
     if old["status"] == "已退回":
         _check(_str(data.get("reason")), "请填写修改原因")
     record = prepare_inspection(db, user, {**old, **data}, old)
@@ -646,6 +751,21 @@ def save_draft(iid: int, data: dict, db=DB, user=USER):
     changes = {**new, "修改原因": data["reason"]} if old["status"] == "已退回" else new
     audit(db, user, action, old["no"], old, changes)
     return new
+
+
+def _check_submission(db, old, user):
+    """Recheck saved data, including legacy drafts, against only the frozen rules."""
+    items = old["snapshot"].get("items")
+    _check(items, "缺少检验项目快照，不能提交或放行", 409)
+    _, result, issues = _evaluate(
+        items, old, user, old["inspected_at"], old, batch=old["is_batch"] or old["kind"] == "轴承"
+    )
+    _check(not issues, "；".join(issues))
+    _check(result == old["result"], "读数与已存结论不一致，请重新核对并保存", 409)
+    if any(x["attachment"] for x in items):
+        _check(
+            one(db, "SELECT 1 FROM file_links WHERE inspection_id=:id", id=old["id"]), "模板要求上传附件"
+        )
 
 
 def change_sheet(iid: int, action: str, data: dict | None = None, db=DB, user=USER):
@@ -666,14 +786,11 @@ def change_sheet(iid: int, action: str, data: dict | None = None, db=DB, user=US
         require(user, "supervisor")
     label, allowed, status = actions[action]
     _check(old["status"] in allowed, f"当前状态不能{label}", 409)
-    if data.get("updated_at"):
-        _check(_when(data["updated_at"]) == old["updated_at"], "单据已由其他用户修改，请刷新", 409)
+    _check_version(data, old, "单据")
     reason = _str(data.get("reason"))
     release = "未放行"
     if action == "submit":
-        _check(not old["issues"], "；".join(old["issues"]))
-        if any(x["attachment"] for x in old["snapshot"]["items"]):
-            _check(one(db, "SELECT 1 FROM file_links WHERE inspection_id=:id", id=iid), "模板要求上传附件")
+        _check_submission(db, old, user)
         execute(
             db,
             """UPDATE inspections SET status=:status,submitted_by=:uid,submitted_at=clock_timestamp(),
@@ -689,6 +806,7 @@ def change_sheet(iid: int, action: str, data: dict | None = None, db=DB, user=US
             _check(release in ("未放行", "已放行", "拒收"), "放行状态错误")
             if release == "已放行":
                 _check(old["result"] == "合格", "未满足判据，不得放行")
+                _check_submission(db, old, user)
                 if old["is_batch"] or old["kind"] == "轴承":
                     _check(reason, "抽样判定不能代替批次接收，请填写人工复核批次的依据")
         if action != "approve" or release == "拒收":

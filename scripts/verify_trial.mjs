@@ -3,6 +3,7 @@ import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 const origin = 'http://127.0.0.1:8820'
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' })
+let session
 try {
   const p = await browser.newPage({
     viewport: { width: 1440, height: 960 },
@@ -21,8 +22,39 @@ try {
   await p.getByPlaceholder('请输入密码').fill(process.env.DEMO_PASSWORD)
   await p.getByRole('button', { name: '登录系统' }).click()
   await p.getByText('模拟数据').waitFor()
+  session = p.request
   await p.getByText('最近检验记录').waitFor()
   await p.screenshot({ path: '.local/trial-home.png' })
+  await p.getByRole('button', { name: '账号菜单' }).click()
+  await p.getByText('账户管理', { exact: true }).click()
+  await p.getByRole('button', { name: '新增人员' }).waitFor()
+  await p.locator('tr').filter({ hasText: 'admin' }).getByText('本人').waitFor()
+  await p.locator('.ant-dropdown:visible').waitFor({ state: 'hidden' })
+  await p.screenshot({ path: '.local/trial-accounts.png' })
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.waitForTimeout(400)
+  await p.screenshot({ path: '.local/trial-accounts-phone.png' })
+  if (await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) {
+    console.log(
+      await p.evaluate(() =>
+        Array.from(document.querySelectorAll('body *'))
+          .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1)
+          .slice(0, 10)
+          .map((el) => [el.tagName, el.className, el.getBoundingClientRect().right])
+      )
+    )
+  }
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+  await p.getByRole('button', { name: '账号菜单' }).click()
+  await p.getByText('个人账户', { exact: true }).click()
+  await p.getByText(/本次登录有效至/).waitFor()
+  await p
+    .getByRole('dialog')
+    .getByRole('button', { name: /取\s*消/ })
+    .click()
+  await p.getByRole('dialog').waitFor({ state: 'hidden' })
+  await p.setViewportSize({ width: 1440, height: 960 })
+  await p.goto('/#/home')
   await p.getByRole('button', { name: 'B-1208', exact: true }).click()
   await p.getByText('曾装后拆下', { exact: true }).first().waitFor()
   const count = await p.locator('.mt-table tbody tr').count()
@@ -60,9 +92,9 @@ try {
     await p.screenshot({ path: '.local/trial-original-form-mobile.png' })
     console.log('Trial mapping available in read-only preview')
   }
-  await p.request.post('/api/logout')
   assert.deepEqual(errors, [])
   console.log('Trial ready', health, 'reverse rows', count, 'timeline', timeline)
 } finally {
+  if (session) await session.post('/api/logout')
   await browser.close()
 }

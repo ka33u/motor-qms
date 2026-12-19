@@ -25,7 +25,7 @@ from .files import link_file, store_file, validate_file
 from .inspection import create_inspection, prepare_inspection
 
 router = APIRouter(prefix="/imports", tags=["检验导入"])
-VERSION = "motor-long/1.0"
+VERSION = "motor-long/1.1"
 # A preview belongs to this running service. A restart requires a fresh preview.
 _SIGNING_KEY = secrets.token_bytes(32)
 MAX_BYTES, MAX_ROWS, MAX_COLUMNS = 10 * 1024 * 1024, 10000, 64
@@ -296,8 +296,6 @@ def _parse(headers, data, mapping):
                 row["time"] = datetime.fromisoformat(row["time"]).isoformat(" ")
             except ValueError:
                 _error(row, "time", "请填写 YYYY-MM-DD 或 YYYY-MM-DD HH:mm:ss")
-        if row["sample"] and not re.fullmatch(r"[1-9][0-9]{0,2}", row["sample"]):
-            _error(row, "sample", "请填写 1 至 999 的样件序号")
         if bool(row["parent"]) != bool(row["reason"]):
             _error(row, "parent", "复检请同时填写原检验单号与复检原因")
         identity = row["source"], row["run"], row["key"]
@@ -324,12 +322,40 @@ def _previous(db, groups):
     return {(r["source"], r["device_run"], r["line_key"]): r for r in old}
 
 
+def _inspection_error(group, reason):
+    """Translate the validation index within a sheet back to its original file line."""
+    match = re.match(r"^第\s*(\d+)\s*行[：: ]*", reason)
+    row = group[int(match[1]) - 1] if match and 0 < int(match[1]) <= len(group) else group[0]
+    reason = reason[match.end() :] if match else reason
+    field = next(
+        (
+            key
+            for token, key in (
+                ("单位", "unit"),
+                ("测点", "point"),
+                ("未测", "raw"),
+                ("不适用", "raw"),
+                ("项目", "item"),
+                ("样件", "sample"),
+                ("抽样数", "sample"),
+                ("模板", "模板"),
+                ("复检", "parent"),
+            )
+            if token in reason
+        ),
+        "raw",
+    )
+    _error(row, field, reason)
+
+
 def _prepare(db, user, groups, template_id):
     """One original sheet may contain many motors. One run on each motor is one inspection."""
     existing = _previous(db, groups)
     taken = {(s, run, r["object_id"]) for (s, run, _), r in existing.items()}
     prepared = []
     sealed = []
+    identifiers = {}
+    incomplete = []
     for (source, run, code), group in groups.items():
         first = group[0]
         if not code:
@@ -340,6 +366,11 @@ def _prepare(db, user, groups, template_id):
             for row in group:
                 _error(row, "code", exc.detail)
             continue
+        identity = (source, run, obj["id"])
+        if identity in identifiers:
+            _error(first, "code", f"与第 {identifiers[identity]} 行为同一对象，请统一内部码或出厂编号")
+            continue
+        identifiers[identity] = first["line"]
         old = []
         line_keys = _hash([r["key"] for r in group])
         for row in group:
@@ -372,7 +403,17 @@ def _prepare(db, user, groups, template_id):
                 user["role"] == "inspector" and old[0]["inspector_id"] != user["id"]
             ):
                 sealed.append(first)
-            prepared.append((group, None, dict(id=old[0]["inspection_id"], no=old[0]["no"])))
+            previous = dict(id=old[0]["inspection_id"], no=old[0]["no"], template_id=old[0]["template_id"])
+            prepared.append((group, None, previous))
+            continue
+        # A sample identifier is a label, not an ordinal. For legacy input with
+        # no sample column, retain the single-sample convention. Never silently
+        # merge an unlabeled row into an explicitly labeled sample.
+        samples = {r["sample"] for r in group}
+        if "" in samples and len(samples) > 1:
+            for row in group:
+                if not row["sample"]:
+                    _error(row, "sample", "同一检验单已存在样件号，请补齐本行样件号")
             continue
         parent_id = None
         if first["parent"]:
@@ -399,7 +440,7 @@ def _prepare(db, user, groups, template_id):
                 "设备流水": run,
                 "解析版本": VERSION,
                 "原表行号": ", ".join(str(r["line"]) for r in group),
-                "抽样数": max(int(r["sample"] or "1") for r in group),
+                "抽样数": len(samples),
             },
             readings=[
                 dict(
@@ -418,34 +459,27 @@ def _prepare(db, user, groups, template_id):
         try:
             check = prepare_inspection(db, user, payload)
         except HTTPException as exc:
-            reason = str(exc.detail)
-            m = re.search(r"第\s*(\d+)\s*行", reason)
-            bad = group[int(m[1]) - 1] if m and 0 < int(m[1]) <= len(group) else first
-            field = next(
-                (
-                    k
-                    for s, k in (
-                        ("单位", "unit"),
-                        ("项目", "item"),
-                        ("测点", "point"),
-                        ("模板", "模板"),
-                        ("样件", "sample"),
-                        ("复检", "parent"),
-                    )
-                    if s in reason
-                ),
-                "raw",
-            )
-            _error(bad, field, re.sub(r"^第\s*\d+\s*行[：: ]*", "", reason))
+            _inspection_error(group, str(exc.detail))
             continue
         snapshot = check["snapshot"]
-        units = {item["code"]: item.get("unit") or "" for item in snapshot["items"]}
         for row in group:
-            if row["item"] in units and row["unit"] != units[row["item"]]:
-                _error(row, "unit", "应为 " + (units[row["item"]] or "空白"))
-            row.update(template=f"{snapshot['name']} V{snapshot['version']}", result=check["result"])
+            row.update(
+                template=f"{snapshot['name']} V{snapshot['version']}",
+                result=check["result"],
+                sample_count=len(samples),
+            )
+        if check["issues"]:
+            incomplete.append(((source, run), group, check["issues"]))
+            continue
         payload["template_id"] = snapshot["id"]
         prepared.append((group, payload, None))
+    # A bad object code can strand a measurement outside its original group.
+    # Report the bad source row first, avoiding secondary "missing" errors.
+    malformed = {(s, run) for (s, run, _), group in groups.items() if any(r["errors"] for r in group)}
+    for key, group, issues in incomplete:
+        if key not in malformed:
+            for reason in issues:
+                _inspection_error(group, reason)
     if any(payload for _, payload, _ in prepared):
         for first in sealed:
             _error(first, "run", "重复单据不可追加附件，请把本次新增的流水拆为独立文件", True)
@@ -613,7 +647,10 @@ def transfer(
             for err in row["errors"]:
                 report.append([row["line"], err["field"], err["reason"], *source.get(row["line"], [])])
         return _download("导入错误明细.csv", _csv(report), "text/csv")
-    planned = [p["template_id"] for _, p, _ in prepared if p]
+    # Bind the preview to every resolved version, including duplicates. Retrying
+    # a successful confirmation still has the same version sequence.
+    versions = [(p or old)["template_id"] for _, p, old in prepared]
+    created = sum(p is not None for _, p, _ in prepared)
     sign = _hash(
         [
             user["id"],
@@ -623,14 +660,14 @@ def transfer(
             file.filename,
             fields,
             template_id,
-            planned,
+            versions,
         ]
     )
     proof = hmac.digest(_SIGNING_KEY, sign.encode(), "sha256").hex()
     if stage == "confirm":
         if invalid:
             raise HTTPException(409, "存在错误行或内容冲突，整表未写入，请重新校验")
-        if not token or (planned and not secrets.compare_digest(token.encode(), proof.encode())):
+        if not token or not secrets.compare_digest(token.encode(), proof.encode()):
             raise HTTPException(409, "文件、列映射或匹配模板发生变化，请重新预览")
         return _save(db, user, file, content, prepared)
     return {
@@ -641,8 +678,8 @@ def transfer(
         "rows": result,
         "total": len(data),
         "errors": len(invalid),
-        "created": len(planned),
-        "duplicates": len(prepared) - len(planned),
+        "created": created,
+        "duplicates": len(prepared) - created,
         "token": proof if not invalid else "",
         "parser_version": VERSION,
     }

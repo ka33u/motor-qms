@@ -1,5 +1,6 @@
 import Assembly from './Assembly'
 import Admin from './Admin'
+import Account from './Account'
 import Trace from './Trace'
 import Imports from './Imports'
 import { createRoot } from 'react-dom/client'
@@ -28,6 +29,7 @@ import {
   CalendarDays,
   KeyRound,
   UserRound,
+  Users,
   ChevronDown,
   Search,
   PanelLeftClose,
@@ -35,7 +37,7 @@ import {
   Hexagon,
   Activity,
 } from 'lucide-react'
-import { api, send, roles, Props, dateTime } from './api'
+import { api, send, roles, Props, dateTime, mayLeave } from './api'
 import { Motor } from './Motor'
 import Inspection from './Inspection'
 import './style.css'
@@ -89,7 +91,7 @@ function Login({ login }: any) {
           <h1>电机检验与质量追溯</h1>
           <p>来料检验　/　加工检验　/　出厂试验　/　装配追溯</p>
         </div>
-        <span>质量管理系统　·　V1.0</span>
+        <span>质量管理系统　·　V1.1</span>
       </section>
       <main>
         <div className="signin">
@@ -258,8 +260,10 @@ function Status({ text }: any) {
   )
 }
 function Shell() {
+  const { message } = App.useApp()
   const [user, login] = useState<any>(undefined),
     [path, set] = useState(location.hash),
+    [account, showAccount] = useState(false),
     [drawer, toggle] = useState(false),
     [mini, collapse] = useState(false)
   const [, raw, encoded = ''] = path.split('/'),
@@ -269,8 +273,21 @@ function Shell() {
     api('/me')
       .then(login)
       .catch(() => login(null))
-    const expire = () => login(null),
-      change = () => {
+    const expire = () => {
+        showAccount(false)
+        login(null)
+      },
+      change = (event: HashChangeEvent) => {
+        const hash = new URL(event.newURL).hash
+        if (
+          !mayLeave(() => {
+            location.hash = hash
+          })
+        ) {
+          history.replaceState(history.state, '', event.oldURL)
+          toggle(false)
+          return
+        }
         set(location.hash)
         toggle(false)
         window.scrollTo(0, 0)
@@ -284,6 +301,21 @@ function Shell() {
   }, [])
   if (user === undefined) return <Spin fullscreen />
   if (!user) return <Login login={login} />
+  function signOut() {
+    showAccount(false)
+    login(null)
+    go('home')
+  }
+  async function logout() {
+    try {
+      await send('/logout', {})
+      signOut()
+    } catch (e: any) {
+      message.error(e.message)
+    }
+  }
+  const profile = <Account user={user} close={() => showAccount(false)} exit={signOut} />
+  if (user.must_change) return profile
   const active = ['new', 'detail'].includes(page) ? 'inspections' : page
   const writable = ['admin', 'inspector', 'supervisor'].includes(user.role)
   const side = (
@@ -317,6 +349,7 @@ function Shell() {
   const props = { user, page, param, go }
   return (
     <div className={'layout' + (mini ? ' mini' : '')}>
+      {account && profile}
       <nav>{side}</nav>
       <Drawer
         size={235}
@@ -346,13 +379,28 @@ function Shell() {
             menu={{
               items: [
                 {
+                  key: 'me',
+                  icon: <UserRound size={15} />,
+                  label: '个人账户',
+                  onClick: () => showAccount(true),
+                },
+                ...(user.role === 'admin' && !user.scope
+                  ? [
+                      {
+                        key: 'people',
+                        icon: <Users size={15} />,
+                        label: '账户管理',
+                        onClick: () => go('admin', 'people'),
+                      },
+                    ]
+                  : []),
+                { type: 'divider' },
+                {
                   key: 'out',
                   icon: <LogOut size={14} />,
                   label: '退出登录',
-                  onClick: async () => {
-                    await send('/logout', {})
-                    go('home')
-                    login(null)
+                  onClick: () => {
+                    if (mayLeave(logout)) void logout()
                   },
                 },
               ],
@@ -411,7 +459,14 @@ function Shell() {
           ) : page === 'assembly' ? (
             <Assembly {...props} />
           ) : page === 'admin' ? (
-            <Admin {...props} />
+            <Admin
+              {...props}
+              refreshUser={() =>
+                api('/me')
+                  .then(login)
+                  .catch((e) => message.error(e.message))
+              }
+            />
           ) : (
             <Inspection {...props} />
           )}

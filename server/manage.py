@@ -15,8 +15,10 @@ ROLES = {
 
 
 def add_user(db, username, name, role, password, scope=""):
-    if len(password) < 10:
-        raise ValueError("密码至少 10 位")
+    if not 10 <= len(password) <= 256 or not password.strip():
+        raise ValueError("密码须为 10 至 256 位且不能全为空格")
+    if not username or len(username) > 80:
+        raise ValueError("账号须为 1 至 80 位")
     return one(
         db,
         """INSERT INTO users(username,name,role,password_hash,scope) VALUES(:u,:n,:r,:p,:s)

@@ -592,3 +592,84 @@
     min-width: 155px;
   }
 }
+.qa-row-number {
+  display: inline-block;
+  margin-right: 7px;
+  color: #7186a1;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.qa-raw .qa-error {
+  display: block;
+  margin-top: 5px;
+  line-height: 1.4;
+}
+.qa-sheet-error {
+  overflow-wrap: anywhere;
+}
+.qa-paste-preview {
+  max-height: min(235px, 30dvh);
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid #e1e6ee;
+}
+.qa-paste-preview > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  padding: 8px 12px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.qa-paste-preview > div:nth-child(odd) {
+  background: #f6f9fd;
+}
+.qa-paste-preview > div span:last-child {
+  text-align: right;
+  color: #155bdb;
+  font-variant-numeric: tabular-nums;
+}
+.qa-unsaved {
+  color: #995607;
+}
+@media (max-width: 820px) {
+  .qa-footer > .qa-actions {
+    width: 100%;
+    flex-basis: 100%;
+    gap: 6px;
+  }
+  .qa-footer > .qa-actions .ant-btn:not(:first-child) {
+    flex: 1;
+  }
+  .qa-screen input,
+  .qa-screen select {
+    scroll-margin-block: 55px 145px;
+  }
+  .qa-screen .qa-raw .ant-input,
+  .qa-screen .qa-raw .qa-choice {
+    min-height: 42px;
+    font-size: 16px;
+  }
+  .qa-screen .qa-measure .qa-responsive .qa-nowrap .qa-link {
+    padding: 9px 12px;
+    background: #edf4ff;
+    border-radius: 6px;
+  }
+  .qa-measure .ant-btn-sm {
+    min-height: 34px;
+  }
+  .qa-sheet-error {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .qa-sheet-error .ant-alert-content {
+    flex-basis: 75%;
+  }
+  .qa-sheet-error .ant-alert-actions {
+    margin-left: 28px;
+  }
+  .qa-dialog .qa-field .ant-input {
+    font-size: 16px;
+  }
+}

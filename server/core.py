@@ -3,8 +3,9 @@ import json
 import os
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from pathlib import Path
+from threading import Lock
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
@@ -99,15 +100,21 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def current_user(request: Request, db=Depends(get_db)):
+def session_user(request: Request, db=Depends(get_db)):
     user = one(
         db,
-        """SELECT u.id,u.name,u.username,u.role,u.scope FROM sessions s JOIN users u ON u.id=s.user_id
+        """SELECT u.id,u.name,u.username,u.role,u.scope,u.must_change FROM sessions s JOIN users u ON u.id=s.user_id
       WHERE s.token=:t AND expires>now() AND u.active""",
         t=digest(request.cookies.get("qms", "")),
     )
     if not user:
         raise HTTPException(401, "登录已失效，请重新登录")
+    return user
+
+
+def current_user(user=Depends(session_user)):
+    if user["must_change"]:
+        raise HTTPException(403, "请先修改临时密码并重新登录")
     return user
 
 
@@ -120,29 +127,51 @@ class Login(BaseModel):
     password: str = Field(max_length=256)
 
 
-attempts = defaultdict(deque)
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=10, max_length=256)
+
+
+attempts = OrderedDict()
+attempt_lock = Lock()
+
+
+def check_password(db_hash, supplied, request, username, *, login=False):
+    key = (request.client.host, username, login)
+    with attempt_lock:
+        now = time.monotonic()
+        queue = attempts.setdefault(key, deque())
+        attempts.move_to_end(key)
+        if len(attempts) > 4096:
+            attempts.popitem(last=False)
+        while queue and queue[0] < now - 300:
+            queue.popleft()
+        if len(queue) >= 10:
+            raise HTTPException(429, "验证过于频繁，请稍后再试")
+        queue.append(now)
+    try:
+        correct = db_hash and hasher.verify(db_hash, supplied)
+    except VerificationError:
+        correct = False
+    if not correct:
+        if login:
+            raise HTTPException(401, "账号或密码错误")
+        raise HTTPException(422, "当前密码不正确")
+    with attempt_lock:
+        attempts.pop(key, None)
 
 
 @router.post("/login")
 def login(body: Login, request: Request, response: Response, db=Depends(get_db)):
-    queue = attempts[(request.client.host, body.username)]
-    while queue and queue[0] < time.time() - 300:
-        queue.popleft()
-    if len(queue) >= 10:
-        raise HTTPException(429, "登录过于频繁，稍后再试")
-    queue.append(time.time())
     user = one(
         db,
-        "SELECT id,name,username,role,scope,password_hash FROM users WHERE username=:u AND active",
+        """SELECT id,name,username,role,scope,password_hash,must_change FROM users
+           WHERE username=:u AND active FOR UPDATE""",
         u=body.username,
     )
-    try:
-        if not user or not hasher.verify(user.pop("password_hash"), body.password):
-            raise HTTPException(401, "账号或密码错误")
-    except VerificationError:
-        raise HTTPException(401, "账号或密码错误")
-    queue.clear()
+    check_password(user and user.pop("password_hash"), body.password, request, body.username, login=True)
     token = secrets.token_urlsafe(40)
+    execute(db, "UPDATE users SET last_login_at=clock_timestamp() WHERE id=:i", i=user["id"])
     execute(db, "DELETE FROM sessions WHERE expires<now()")
     execute(
         db, "INSERT INTO sessions VALUES (:t,:u,now()+interval '12 hours')", t=digest(token), u=user["id"]
@@ -160,8 +189,65 @@ def login(body: Login, request: Request, response: Response, db=Depends(get_db))
 
 
 @router.get("/me")
-def me(db=Depends(get_db), user=Depends(current_user)):
+def me(db=Depends(get_db), user=Depends(session_user)):
     return public_user(db, user)
+
+
+def lock_account(db, user, request):
+    row = one(db, "SELECT password_hash FROM users WHERE id=:i AND active FOR UPDATE", i=user["id"])
+    if not row or not one(
+        db,
+        """SELECT 1 FROM sessions WHERE user_id=:i AND token=:t AND expires>now()""",
+        i=user["id"],
+        t=digest(request.cookies.get("qms", "")),
+    ):
+        raise HTTPException(401, "登录已失效，请重新登录")
+    return row
+
+
+@router.get("/account")
+def account(request: Request, db=Depends(get_db), user=Depends(current_user)):
+    return one(
+        db,
+        """SELECT count(*) session_count,max(expires) FILTER (WHERE token=:t) expires
+                      FROM sessions WHERE user_id=:i AND expires>now()""",
+        i=user["id"],
+        t=digest(request.cookies["qms"]),
+    )
+
+
+@router.post("/account/logout-others")
+def logout_others(request: Request, db=Depends(get_db), user=Depends(current_user)):
+    lock_account(db, user, request)
+    count = execute(
+        db,
+        "DELETE FROM sessions WHERE user_id=:i AND token<>:t AND expires>now()",
+        i=user["id"],
+        t=digest(request.cookies["qms"]),
+    ).rowcount
+    audit(db, user, "退出其他会话", user["username"], after={"撤销会话数": count})
+    return {"revoked": count}
+
+
+@router.post("/account/password")
+def change_password(
+    body: PasswordChange, request: Request, response: Response, db=Depends(get_db), user=Depends(session_user)
+):
+    row = lock_account(db, user, request)
+    check_password(row["password_hash"], body.current_password, request, user["username"])
+    if not body.new_password.strip() or body.current_password == body.new_password:
+        raise HTTPException(422, "新密码不能全为空格或与当前密码相同")
+    execute(
+        db,
+        """UPDATE users SET password_hash=:p,must_change=false,account_version=account_version+1
+                   WHERE id=:i""",
+        p=hasher.hash(body.new_password),
+        i=user["id"],
+    )
+    count = execute(db, "DELETE FROM sessions WHERE user_id=:i", i=user["id"]).rowcount
+    audit(db, user, "修改本人密码", user["username"], after={"撤销会话数": count})
+    response.delete_cookie("qms")
+    return {"ok": True}
 
 
 @router.post("/logout")

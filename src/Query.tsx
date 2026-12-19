@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Alert, Button, Empty, Input, Pagination, Select, Spin, Tag } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, App, Button, Drawer, Empty, Input, Pagination, Select, Spin, Tag } from 'antd'
 import {
   ArrowDown,
   ArrowUp,
@@ -7,6 +7,8 @@ import {
   ChevronUp,
   Download,
   FileSpreadsheet,
+  History,
+  RefreshCw,
   RotateCcw,
   Search,
 } from 'lucide-react'
@@ -17,6 +19,8 @@ import './query.css'
 type Fields = Record<string, string>
 type Results = { items: any[]; total: number }
 type Job = { id: number; state: string; total?: number; error?: string }
+type ExportRecord = Job & { created_at: string; filters: Record<string, unknown> }
+type ExportList = { items: ExportRecord[]; total: number }
 const standard = {
   q: '对象、单号或工单',
   drawing: '图号',
@@ -83,8 +87,175 @@ function period(months: number) {
   return { from: dateTime(begin).slice(0, 10), to: dateTime(now).slice(0, 10) }
 }
 
+const filterNames: Fields = {
+  ...standard,
+  from: '检验开始日期',
+  to: '检验截止日期',
+  ...advanced,
+  ...Object.fromEntries(Object.entries(choices).map(([key, [name]]) => [key, name])),
+}
+const exportColors: Fields = {
+  已完成: 'green',
+  排队中: 'blue',
+  处理中: 'processing',
+  失败: 'red',
+  已过期: 'default',
+}
+
+function savedSearch(record: ExportRecord) {
+  const fields: Fields = {}
+  const source = record.filters || {}
+  for (const key of Object.keys(filterNames)) {
+    const value = source[key]
+    if (typeof value === 'string' || typeof value === 'number') {
+      const text = String(value).trim()
+      if (text) fields[key] = text
+    }
+  }
+  const sort = sortOptions.find((option) => option.value === source.sort) || sortOptions[0]
+  return { fields, sort, order: source.order === 'asc' ? 'asc' : 'desc' }
+}
+
+function ExportHistory({ restore }: { restore: (record: ExportRecord) => void }) {
+  const [page, setPage] = useState(1)
+  const [revision, refresh] = useState(0)
+  const [data, setData] = useState<ExportList>({ items: [], total: 0 })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const top = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function load() {
+      try {
+        const list = await api<ExportList>('/exports?page=' + page, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        setData(list)
+        if (list.items.some((item) => ['排队中', '处理中'].includes(item.state))) {
+          timer = setTimeout(load, 2500)
+        }
+      } catch (e: any) {
+        if (!controller.signal.aborted) setError(e.message)
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }
+    setError('')
+    setLoading(true)
+    void load()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [page, revision])
+  return (
+    <div className="mq-history" ref={top}>
+      <div className="mq-history-head">
+        <span>当前权限范围内的个人记录 · 共 {data.total} 条</span>
+        <Button
+          aria-label="刷新导出记录"
+          size="small"
+          icon={<RefreshCw size={14} />}
+          disabled={loading}
+          onClick={() => refresh((v) => v + 1)}
+        >
+          刷新
+        </Button>
+      </div>
+      <p>恢复筛选后将重新查询当前数据。已完成的文件保留导出当时的结果。</p>
+      {loading ? (
+        <div className="mq-empty">
+          <Spin />
+        </div>
+      ) : error ? (
+        <Alert
+          showIcon
+          type="error"
+          title={error}
+          action={<Button onClick={() => refresh((v) => v + 1)}>重试</Button>}
+        />
+      ) : !data.items.length ? (
+        <Empty description="暂无导出记录" />
+      ) : (
+        <ol>
+          {data.items.map((record) => {
+            const { fields, sort, order } = savedSearch(record)
+            const ready = record.state === '已完成'
+            const expired = record.state === '已过期'
+            return (
+              <li key={record.id} data-export-id={record.id}>
+                <div className="mq-export-head">
+                  <strong>导出任务 #{record.id}</strong>
+                  <Tag color={exportColors[record.state]}>{record.state}</Tag>
+                  <time dateTime={record.created_at}>{dateTime(record.created_at)}</time>
+                </div>
+                <div className="mq-export-conditions">
+                  {Object.keys(fields).length ? (
+                    Object.entries(fields).map(([key, value]) => (
+                      <span key={key}>
+                        {filterNames[key]} <b>{value}</b>
+                      </span>
+                    ))
+                  ) : (
+                    <span>全部读数</span>
+                  )}
+                  <span>
+                    {sort.label}
+                    {order === 'asc' ? '升序' : '降序'}
+                  </span>
+                </div>
+                {(expired || record.state === '失败') && (
+                  <p className={expired ? '' : 'mq-export-failure'}>
+                    {expired ? '原文件已过期' : '未能生成文件'}，可恢复筛选后重新导出。
+                  </p>
+                )}
+                <div className="mq-export-actions">
+                  <span>{(ready || expired) && record.total != null ? record.total + ' 条明细' : '—'}</span>
+                  <Button size="small" icon={<RotateCcw size={14} />} onClick={() => restore(record)}>
+                    恢复筛选
+                  </Button>
+                  {ready && (
+                    <Button
+                      type="primary"
+                      size="small"
+                      icon={<Download size={14} />}
+                      download
+                      href={'/api/exports/' + record.id + '/download'}
+                    >
+                      下载文件
+                    </Button>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      {!error && (
+        <Pagination
+          current={page}
+          pageSize={10}
+          total={data.total}
+          size="small"
+          hideOnSinglePage
+          showSizeChanger={false}
+          align="end"
+          responsive
+          onChange={(n) => {
+            setPage(n)
+            top.current?.scrollIntoView({ block: 'start' })
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
 export default function Query({ user, go }: Props) {
+  const { message } = App.useApp()
   const allowed = ['admin', 'supervisor', 'engineer'].includes(user.role)
+  const [historyOpen, showHistory] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
   const [draft, setDraft] = useState<Fields>({})
   const [filters, setFilters] = useState<Fields>({})
   const [page, setPage] = useState(1)
@@ -107,6 +278,19 @@ export default function Query({ user, go }: Props) {
   }
   function update(key: string, value: string) {
     setDraft((d) => ({ ...d, [key]: value || '' }))
+  }
+  function restore(record: ExportRecord) {
+    const saved = savedSearch(record)
+    setDraft(saved.fields)
+    setSort(saved.sort.value)
+    setOrder(saved.order)
+    setExpanded(Object.keys({ ...advanced, ...choices }).some((k) => saved.fields[k]))
+    query(saved.fields)
+    setExportError('')
+    if (!pending) setJob(null)
+    showHistory(false)
+    message.success('已恢复任务 #' + record.id + ' 的筛选与排序')
+    form.current?.scrollIntoView({ block: 'start' })
   }
   useEffect(() => {
     const controller = new AbortController()
@@ -175,6 +359,7 @@ export default function Query({ user, go }: Props) {
   return (
     <div className="mq">
       <form
+        ref={form}
         className="mq-card mq-filters"
         onSubmit={(e) => {
           e.preventDefault()
@@ -245,7 +430,9 @@ export default function Query({ user, go }: Props) {
       )}
       {job && (
         <Alert
-          type={pending ? 'info' : job.state === '失败' ? 'error' : 'success'}
+          type={
+            pending ? 'info' : job.state === '失败' ? 'error' : job.state === '已过期' ? 'warning' : 'success'
+          }
           showIcon
           title={
             '导出任务 #' +
@@ -303,6 +490,11 @@ export default function Query({ user, go }: Props) {
                 onClick={createExport}
               >
                 导出全部
+              </Button>
+            )}
+            {allowed && (
+              <Button icon={<History size={16} />} onClick={() => showHistory(true)}>
+                导出记录
               </Button>
             )}
           </div>
@@ -420,6 +612,18 @@ export default function Query({ user, go }: Props) {
           </div>
         )}
       </section>
+      {allowed && (
+        <Drawer
+          title="我的导出记录"
+          open={historyOpen}
+          size="min(640px, 100vw)"
+          rootClassName="mq-history-panel"
+          destroyOnHidden
+          onClose={() => showHistory(false)}
+        >
+          <ExportHistory restore={restore} />
+        </Drawer>
+      )}
     </div>
   )
 }

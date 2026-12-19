@@ -1,0 +1,153 @@
+.account-heading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: #f0f6ff;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.account-heading strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 15px;
+}
+.account-badge {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: white;
+  color: #155bdb;
+  height: 42px;
+  min-width: 42px;
+}
+.account-sessions {
+  padding: 0 2px 16px;
+  border-bottom: 1px solid #e8edf5;
+}
+.account-sessions small {
+  display: block;
+  margin-top: 4px;
+}
+.account-form {
+  margin-top: 16px;
+}
+.account-form h3 {
+  font-size: 15px;
+  margin: 0 0 12px;
+}
+.account-form .ant-form-item,
+.people-editor .ant-form-item {
+  margin-bottom: 16px;
+}
+.account-form p {
+  font-size: 13px;
+  margin: 14px 0;
+}
+.account-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.account-list .toolbar {
+  gap: 9px;
+}
+.account-list .person-details {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 210px;
+}
+.person-details .muted {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.person-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.account-list .ant-tag {
+  margin-right: 3px;
+}
+.account-list .ant-select {
+  min-width: 115px;
+}
+.account-list .ant-pagination {
+  align-self: flex-end;
+}
+.people-editor .ant-alert {
+  margin-bottom: 12px;
+}
+.people-editor .role-help {
+  font-size: 13px;
+  color: #6a7891;
+  padding: 5px 0;
+}
+@media (max-width: 720px) {
+  .account-list .toolbar {
+    width: 100%;
+  }
+  .account-list .toolbar .ant-input-affix-wrapper {
+    flex: 1 1 190px;
+  }
+  .account-list .ant-select {
+    flex: 1 1 88px;
+    min-width: 90px;
+  }
+  .account-list .person-details {
+    max-width: none;
+  }
+  .account-list .person-details .muted {
+    display: inline;
+  }
+  .account-list .person-actions button {
+    min-height: 32px;
+  }
+  .account-sessions {
+    gap: 8px;
+  }
+  .account-list .ant-pagination {
+    align-self: center;
+  }
+  .account-form .ant-form-item,
+  .people-editor .ant-form-item {
+    margin-bottom: 11px;
+  }
+  .account-form .ant-form-item .ant-form-item-label,
+  .people-editor .ant-form-item .ant-form-item-label {
+    padding-bottom: 4px;
+  }
+}
+.account-list .directory-tools > .toolbar {
+  flex: 1 1 750px;
+}
+.account-list .directory-tools .ant-input-affix-wrapper {
+  width: 210px;
+}
+@media (max-width: 720px) {
+  .account-list .directory-tools {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  .account-list .directory-tools .toolbar {
+    display: contents;
+  }
+  .directory-tools .ant-select {
+    width: 100%;
+    max-width: 100%;
+  }
+  .account-list .directory-tools .ant-input-affix-wrapper {
+    width: 100%;
+    max-width: none !important;
+  }
+  .directory-tools .ant-btn-icon-only {
+    width: 100%;
+  }
+  .directory-tools .ant-btn-primary {
+    grid-column: 1/-1;
+  }
+}

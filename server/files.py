@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 from typing import Protocol
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 
@@ -112,8 +112,15 @@ def store_file(db, user, name, content):
     return f["id"]
 
 
-def link_file(db, file_id, inspection_id):
-    execute(db, "INSERT INTO file_links VALUES(:f,:i) ON CONFLICT DO NOTHING", f=file_id, i=inspection_id)
+def link_file(db, file_id, inspection_id, request_id=None):
+    execute(
+        db,
+        """INSERT INTO file_links(file_id,inspection_id,upload_request_id)
+                   VALUES(:f,:i,:r) ON CONFLICT (file_id,inspection_id) DO NOTHING""",
+        f=file_id,
+        i=inspection_id,
+        r=request_id,
+    )
 
 
 def guard(db, user, i, lock=False):
@@ -150,15 +157,39 @@ def list_files(i: int, db=Depends(get_db), user=Depends(current_user)):
 
 
 @router.post("/inspections/{i}/files")
-def upload(i: int, file: UploadFile, db=Depends(get_db), user=Depends(current_user)):
+def upload(
+    i: int,
+    file: UploadFile,
+    upload_request_id: uuid.UUID | None = Form(None),
+    db=Depends(get_db),
+    user=Depends(current_user),
+):
     require(user, "inspector", "supervisor")
     doc = guard(db, user, i, True)
     if doc["status"] not in ("草稿", "已退回", "仅归档"):
         raise HTTPException(409, "已提交的单据禁止追加附件")
     if doc["inspector_id"] != user["id"]:
         require(user, "supervisor")
-    fid = store_file(db, user, file.filename, file.file.read(LIMIT + 1))
-    link_file(db, fid, i)
+    content = file.file.read(LIMIT + 1)
+    if upload_request_id is not None:
+        prior = one(
+            db,
+            """SELECT f.id,f.created_by,f.name,f.sha256 FROM file_links l
+                          JOIN files f ON l.file_id=f.id
+                          WHERE l.inspection_id=:i AND l.upload_request_id=:r""",
+            i=i,
+            r=upload_request_id,
+        )
+        if prior:
+            if (
+                prior["created_by"] != user["id"]
+                or prior["name"] != file.filename
+                or hashlib.sha256(content).hexdigest() != prior["sha256"]
+            ):
+                raise HTTPException(409, "该上传请求已关联其他原件，请核对附件清单")
+            return {"id": prior["id"], "replayed": True}
+    fid = store_file(db, user, file.filename, content)
+    link_file(db, fid, i, upload_request_id)
     return {"id": fid}
 
 

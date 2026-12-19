@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Empty, Input, Pagination, Select, Spin, Tag } from 'antd'
+import { Alert, Button, Checkbox, Empty, Input, Pagination, Select, Spin, Tag } from 'antd'
 import {
   ArrowDown,
   ArrowRight,
@@ -48,7 +48,18 @@ type Link = {
   note?: string
   removal_reason?: string
 }
-type Motor = ObjectItem & Link & { evidence: string }
+type Motor = ObjectItem & Link & { evidence: string; issued_at?: string }
+type MotorStats = { total: number; unique: number; counts: Record<string, number> }
+type MotorPage = MotorStats & { items: Motor[] }
+const baseFilters = { q: '', start: '', end: '' }
+const baseSearch = { ...baseFilters, page: 1, evidence: '', order: 'asc' }
+function reverseParams(code: string, filters: typeof baseSearch) {
+  const qs = new URLSearchParams({ code, order: filters.order })
+  for (const key of ['q', 'start', 'end', 'evidence'] as const) {
+    if (filters[key]) qs.set(key, filters[key])
+  }
+  return qs
+}
 type Part = Link & Pick<ObjectItem, 'code' | 'kind' | 'is_batch' | 'material' | 'supplier_batch'>
 type Event = {
   id: number
@@ -66,7 +77,14 @@ type Event = {
   inspector: string
   files: { id: number; name: string; previewable: boolean }[]
 }
-type Result = { object: ObjectItem; parts: Part[]; motors: Motor[]; timeline: Event[]; gaps: string[] }
+type Result = {
+  object: ObjectItem
+  parts: Part[]
+  motors: Motor[]
+  motor_stats: MotorStats
+  timeline: Event[]
+  gaps: string[]
+}
 type Open = (code: string) => void
 const opts = (values: string[]) => values.map((value) => ({ value, label: value }))
 const colors: Record<string, string> = {
@@ -392,27 +410,110 @@ function Parts({
     </section>
   )
 }
-function Motors({ motors, user, open }: { motors: Motor[]; user: any; open: Open }) {
-  const [evidence, setEvidence] = useState('')
-  const [asc, setAsc] = useState(true)
-  const [page, setPage] = useState(1)
-  const items = motors
-    .filter((m) => !evidence || m.evidence === evidence)
-    .sort((a, b) => a.code.localeCompare(b.code) * (asc ? 1 : -1))
+function Motors({ code, initial, user, open }: { code: string; initial: MotorPage; user: any; open: Open }) {
+  const [draft, setDraft] = useState(baseFilters)
+  const [search, update] = useState(baseSearch)
+  const [result, setResult] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const { page, evidence, order } = search
+  const { items, counts, total, unique } = result
+  const dirty = draft.q !== search.q || draft.start !== search.start || draft.end !== search.end
+  const invalid = !!(draft.start && draft.end && draft.start > draft.end)
+  const canExport = ['admin', 'supervisor', 'engineer'].includes(user.role)
+  const change = (next: Partial<typeof baseSearch>) => update({ ...search, page: 1, ...next })
+  useEffect(() => {
+    // The initial lookup already included page one. All later requests skip the timeline.
+    if (search === baseSearch) return
+    const abort = new AbortController()
+    const qs = reverseParams(code, search)
+    qs.set('page', String(search.page))
+    qs.set('size', '10')
+    setBusy(true)
+    setError('')
+    api<MotorPage>('/trace/motors?' + qs, { signal: abort.signal })
+      .then((data) => {
+        if (!abort.signal.aborted) setResult(data)
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) setError(e.message)
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setBusy(false)
+      })
+    return () => abort.abort()
+  }, [code, search])
   return (
-    <section className="card stack">
+    <section className="card stack mt-reverse">
       <div className="between">
         <h3>
           <Network size={18} />
-          涉及整机 <small>{new Set(motors.map((m) => m.code)).size} 台</small>
+          涉及整机{' '}
+          <small>
+            {unique} 台 · {total} 条证据
+          </small>
         </h3>
-        <Order
-          asc={asc}
-          toggle={() => {
-            setAsc(!asc)
-            setPage(1)
-          }}
+        <div className="toolbar">
+          <Order asc={order === 'asc'} toggle={() => change({ order: order === 'asc' ? 'desc' : 'asc' })} />
+          {canExport && (
+            <Button
+              href={'/api/trace/motors/export?' + reverseParams(code, search)}
+              download
+              disabled={busy || !!error || dirty || !total}
+              icon={<Download size={15} />}
+            >
+              导出反查结果
+            </Button>
+          )}
+        </div>
+      </div>
+      <form
+        className="toolbar mt-reverse-filters"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!invalid) change(draft)
+        }}
+      >
+        <Input
+          aria-label="反查整机关键词"
+          placeholder="整机、出厂编号、工单或机型"
+          maxLength={128}
+          prefix={<Search size={16} />}
+          allowClear
+          value={draft.q}
+          onChange={(event) => setDraft({ ...draft, q: event.target.value })}
         />
+        <div className="mt-period">
+          <Input
+            aria-label="反查开始日期"
+            type="date"
+            value={draft.start}
+            onChange={(event) => setDraft({ ...draft, start: event.target.value })}
+          />
+          <span className="mt-muted">至</span>
+          <Input
+            aria-label="反查结束日期"
+            type="date"
+            value={draft.end}
+            onChange={(event) => setDraft({ ...draft, end: event.target.value })}
+          />
+        </div>
+        <Button htmlType="submit" type="primary" disabled={invalid} loading={busy}>
+          筛选
+        </Button>
+        <Button
+          onClick={() => {
+            setDraft(baseFilters)
+            update({ ...baseSearch })
+          }}
+        >
+          重置
+        </Button>
+      </form>
+      {invalid && <Alert type="warning" title="开始日期不能晚于结束日期" showIcon />}
+      <div className="mt-muted">
+        {dirty && !invalid && <strong>条件已改，点击筛选后生效。 </strong>}
+        日期按上海时间，匹配期间装用过的记录或当期领料。装用状态以当前为准，同一整机多次装用按台去重、按记录列示。
       </div>
       <div className="toolbar mt-evidence">
         {['', '确认装用', '曾装后拆下', '可能涉及'].map((key) => (
@@ -420,86 +521,96 @@ function Motors({ motors, user, open }: { motors: Motor[]; user: any; open: Open
             key={key}
             size="small"
             type={evidence === key ? 'primary' : 'default'}
-            onClick={() => {
-              setEvidence(key)
-              setPage(1)
-            }}
+            aria-pressed={evidence === key}
+            onClick={() => change({ evidence: key })}
           >
-            {key || '全部'}{' '}
-            {new Set(motors.filter((m) => !key || m.evidence === key).map((m) => m.code)).size}
+            {key || '全部'} {counts[key || '全部']}
           </Button>
         ))}
       </div>
-      {items.length ? (
-        <div className="scroller">
-          <table className="records mt-table">
-            <thead>
-              <tr>
-                <th>整机 / 出厂编号</th>
-                <th>装用状态</th>
-                <th>安装位置</th>
-                <th>装入 / 拆出时间</th>
-                <th>证据来源</th>
-                {canShip(user) && (
-                  <>
-                    <th>客户</th>
-                    <th>发运时间</th>
-                  </>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {items.slice((page - 1) * 10, page * 10).map((m, i) => (
-                <tr key={i} onClick={() => open(m.code)}>
-                  <td className="mt-wide">
-                    <button
-                      className="link"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        open(m.code)
-                      }}
-                    >
-                      {m.code}
-                    </button>
-                    <small>{m.serial_no || '待分配出厂编号'}</small>
-                  </td>
-                  <td data-label="装用状态">{status(m.evidence)}</td>
-                  <td data-label="安装位置">{m.position || '无装配证据'}</td>
-                  <td data-label="装入 / 拆出时间">
-                    {dateTime(m.installed_at)}
-                    {m.removed_at && <small>{dateTime(m.removed_at)}</small>}
-                  </td>
-                  <td data-label="证据来源">
-                    {m.source || '—'}
-                    <small>{m.work_order}</small>
-                  </td>
-                  {canShip(user) && (
-                    <>
-                      <td data-label="客户">{m.customer || '—'}</td>
-                      <td data-label="发运时间">{dateTime(m.shipped_at)}</td>
-                    </>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {error ? (
+        <Alert
+          showIcon
+          type="error"
+          title={error}
+          action={<Button onClick={() => change({ page })}>重试</Button>}
+        />
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关联整机" />
+        <Spin spinning={busy}>
+          {items.length ? (
+            <div className="scroller">
+              <table className="records mt-table">
+                <thead>
+                  <tr>
+                    <th>整机 / 出厂编号</th>
+                    <th>装用状态</th>
+                    <th>安装位置</th>
+                    <th>装入 / 拆出或领料时间</th>
+                    <th>证据来源</th>
+                    {canShip(user) && (
+                      <>
+                        <th>客户</th>
+                        <th>发运时间</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((m, i) => (
+                    <tr key={i} onClick={() => open(m.code)}>
+                      <td className="mt-wide">
+                        <button
+                          className="link"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            open(m.code)
+                          }}
+                        >
+                          {m.code}
+                        </button>
+                        <small>{m.serial_no || '待分配出厂编号'}</small>
+                      </td>
+                      <td data-label="装用状态">{status(m.evidence)}</td>
+                      <td data-label="安装位置">{m.position || '无装配证据'}</td>
+                      <td data-label="装入 / 拆出或领料时间">
+                        {m.issued_at ? '领料 ' + dateTime(m.issued_at) : dateTime(m.installed_at)}
+                        {m.removed_at && <small>拆出 {dateTime(m.removed_at)}</small>}
+                      </td>
+                      <td data-label="证据来源">
+                        {m.source || '—'}
+                        <small>{m.work_order}</small>
+                      </td>
+                      {canShip(user) && (
+                        <>
+                          <td data-label="客户">{m.customer || '—'}</td>
+                          <td data-label="发运时间">{dateTime(m.shipped_at)}</td>
+                        </>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无关联整机" />
+          )}
+        </Spin>
       )}
-      <Pager total={items.length} page={page} change={setPage} />
-      {motors.some((m) => m.evidence === '可能涉及') && (
+      <Pager total={total} page={page} change={(page) => change({ page })} />
+      {counts['可能涉及'] > 0 && (
         <p className="mt-muted">“可能涉及”仅有同工单领料证据，不能据此确认该整机实际装用。</p>
       )}
     </section>
   )
 }
 
-function Timeline({ events, go }: { events: Event[]; go: Props['go'] }) {
+function Timeline({ events, go, included }: { events: Event[]; go: Props['go']; included?: Set<string> }) {
+  const [relatedOnly, setRelatedOnly] = useState(false)
   const [filter, setFilter] = useState('全部记录')
   const [asc, setAsc] = useState(false)
   const [page, setPage] = useState(1)
   const items = events
+    .filter((event) => !relatedOnly || !included || included.has(event.code))
     .filter((e) =>
       filter === '异常记录'
         ? e.result === '不合格'
@@ -535,7 +646,20 @@ function Timeline({ events, go }: { events: Event[]; go: Props['go'] }) {
           />
         </div>
       </div>
-      <p className="mt-muted">包含历史关联记录。批次抽样读数仅适用于所检样件。</p>
+      <div className="between">
+        <p className="mt-muted">显示对象的全部历史检验。批次抽样读数仅适用于所检样件。</p>
+        {included && (
+          <Checkbox
+            checked={relatedOnly}
+            onChange={(e) => {
+              setRelatedOnly(e.target.checked)
+              setPage(1)
+            }}
+          >
+            仅看整机及所选时点装用件
+          </Checkbox>
+        )}
+      </div>
       {!items.length ? (
         <Empty description="暂无匹配记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
       ) : (
@@ -546,6 +670,7 @@ function Timeline({ events, go }: { events: Event[]; go: Props['go'] }) {
               <div className="mt-event">
                 <div className="toolbar">
                   <strong>{event.template_name}</strong>
+                  {included && !included.has(event.code) && <Tag>其他时段装用件</Tag>}
                   {event.parent_id && <Tag color="purple">复检</Tag>}
                   {status(event.status)}
                   {status(event.result)}
@@ -612,7 +737,7 @@ function Lookup({ user, param, go }: Props) {
   useEffect(() => {
     if (!initial) return
     const controller = new AbortController()
-    const params = new URLSearchParams({ code: initial, mode: time.mode })
+    const params = new URLSearchParams({ code: initial, mode: time.mode, size: '10' })
     if (time.at) params.set('at', time.at.replace('T', ' '))
     setLoading(true)
     setError('')
@@ -724,9 +849,22 @@ function Lookup({ user, param, go }: Props) {
               change={(mode, at) => setTime({ mode, at })}
             />
           ) : (
-            <Motors motors={result.motors} open={open} user={user} />
+            <Motors
+              code={result.object.code}
+              initial={{ ...result.motor_stats, items: result.motors }}
+              open={open}
+              user={user}
+            />
           )}
-          <Timeline events={result.timeline} go={go} />
+          <Timeline
+            events={result.timeline}
+            go={go}
+            included={
+              result.object.kind === '整机'
+                ? new Set([result.object.code, ...result.parts.map((part) => part.code)])
+                : undefined
+            }
+          />
         </>
       )}
     </div>

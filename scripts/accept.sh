@@ -10,7 +10,8 @@ export DEMO_PASSWORD="$(.venv/bin/python -c 'import secrets;print(secrets.token_
 bash scripts/database.sh start
 bash scripts/database.sh createdb "$QMS_DB"
 echo "隔离回归使用 $QMS_DB"
-npm run build
+export QMS_TEST_UI=1
+npm run build -- --outDir .local/test-ui
 bash scripts/test.sh
 if [ -n "${HD02_SOURCE:-}" ]; then .venv/bin/python -m scripts.map_hd02 "$HD02_SOURCE" --install; fi
 .venv/bin/python -m uvicorn server.main:app --host 127.0.0.1 --port 8821 > ".local/$QMS_DB.log" 2>&1 &
@@ -26,6 +27,9 @@ FULL=1 bash scripts/e2e.sh
 node tests/extended.mjs
 node tests/import_ui.mjs
 node tests/assembly_ui.mjs
-
+node tests/accounts_ui.mjs
+node tests/entry_guard_ui.mjs
+node tests/trace_filter_ui.mjs
+node tests/export_history_ui.mjs
 
 if [ -n "${HD02_SOURCE:-}" ]; then node tests/hd02_ui.mjs; fi

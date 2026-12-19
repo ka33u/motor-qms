@@ -13,8 +13,8 @@ export default function Assembly({ user, param, go }: Props) {
     [at, time] = useState(localTime),
     [current, items] = useState<any>(null),
     [busy, wait] = useState(false)
-  const [query, find] = useState(''),
-    [q, search] = useState(''),
+  const [query, find] = useState(param),
+    [q, search] = useState(param),
     [page, turn] = useState(1),
     [order, sort] = useState('desc'),
     [active, tick] = useState(false),
@@ -64,10 +64,14 @@ export default function Assembly({ user, param, go }: Props) {
         action,
         position: pos,
         reason,
-        time: new Date(at).toISOString(),
+        time: new Date(at + '+08:00').toISOString(),
         current_id: old?.id,
       })
-      message.success(action + '记录已保存')
+      message.success(action + '记录已保存，已筛选该整机的履历')
+      find(current.object.code)
+      search(current.object.code)
+      tick(false)
+      sort('desc')
       setPart('')
       why('')
       choose('安装')
@@ -155,7 +159,7 @@ export default function Assembly({ user, param, go }: Props) {
               </label>
             )}
             <label>
-              操作时间
+              操作时间（北京时间）
               <Input type="datetime-local" value={at} onChange={(e) => time(e.target.value)} />
             </label>
           </div>

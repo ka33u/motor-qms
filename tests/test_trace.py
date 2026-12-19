@@ -112,6 +112,23 @@ def test_a05_same_name_and_retry(client, login):
     assert client.post(path, files={"file": ("读数.csv", samples[0])}).status_code == 403
 
 
+def test_a05_concurrent_retries_keep_one_original(client):
+    doc = post(client, "inspections", code="S-001", readings=[dict(item_code="DIA_DE", raw="0")])
+    path = f"/api/inspections/{doc['id']}/files"
+    key = str(uuid4())
+
+    def upload(content):
+        return client.post(path, files={"file": ("相同原名.csv", content)}, data={"upload_request_id": key})
+
+    with ThreadPoolExecutor(3) as pool:
+        result = [ok(r) for r in pool.map(upload, [b"value,0"] * 3)]
+    assert len({r["id"] for r in result}) == 1
+    assert sum(bool(r.get("replayed")) for r in result) == 2
+    assert upload(b"value,1").status_code == 409
+    assert len(ok(client.get(path))) == 1
+    assert client.get("/api/files/" + str(result[0]["id"])).content == b"value,0"
+
+
 def test_a06_serial_export(client, login):
     key = uuid4().hex[:12]
     m, s, b, serial = [k + "-" + key for k in "MSBF"]
@@ -120,9 +137,7 @@ def test_a06_serial_export(client, login):
         post(client, "objects", code=code, kind=kind, work_order=key, is_batch=kind == "轴承")
         post(client, "assemblies", motor=m, part=code, position=pos, action="安装")
     doc = post(client, "inspections", code=m, readings=[dict(item_code="R_UV", raw="0.11")])
-    fid = ok(client.post(f"/api/inspections/{doc['id']}/files", files={"file": ("报告.csv", b"0.11")}))[
-        "id"
-    ]
+    fid = ok(client.post(f"/api/inspections/{doc['id']}/files", files={"file": ("报告.csv", b"0.11")}))["id"]
     post(
         client,
         "inspections",

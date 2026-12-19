@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode, KeyboardEvent, ClipboardEvent } from 'react'
+import type { ReactNode, KeyboardEvent, ClipboardEvent, RefObject } from 'react'
 import {
   Alert,
   App,
@@ -21,6 +21,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  ClipboardPaste,
   Copy,
   Download,
   Eye,
@@ -37,6 +38,7 @@ import {
   Send,
   SlidersHorizontal,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react'
@@ -78,6 +80,7 @@ export type Template = {
   items: Rule[]
   version?: number
   status?: string
+  updated_at?: string
 }
 type Reading = {
   item_code: string
@@ -96,6 +99,7 @@ type Reading = {
   measurer?: string
 }
 type RecordData = {
+  replayed?: boolean
   id?: number
   code: string
   no?: string
@@ -133,6 +137,67 @@ type FileInfo = {
   uploader: string
   previewable: boolean
 }
+// A draft can succeed before the upload or submit fails. Keep File objects in memory only
+// while the hash router hands this same sheet over to its permanent detail URL.
+type Recovery = { sheet: RecordData; queued: File[]; files: FileInfo[]; obj: any; error: string }
+function useDiscardGuard(dirty: boolean, saving: boolean) {
+  const { modal, message } = App.useApp()
+  const bypass = useRef(false)
+  const prompting = useRef(false)
+  const proceed = () => {
+    bypass.current = true
+  }
+  const confirm = (leave: () => void) => {
+    if (saving) {
+      message.info('正在保存，请稍候')
+      return
+    }
+    if (!dirty) {
+      leave()
+      return
+    }
+    if (prompting.current) return
+    prompting.current = true
+    modal.confirm({
+      title: '放弃未保存的内容？',
+      content: '本次修改与尚未上传的文件将丢失，已保存的记录不受影响。',
+      okText: '放弃并离开',
+      cancelText: '继续编辑',
+      okButtonProps: { danger: true },
+      onOk: () => {
+        prompting.current = false
+        proceed()
+        leave()
+      },
+      onCancel: () => {
+        prompting.current = false
+      },
+    })
+  }
+  useEffect(() => {
+    if (!dirty && !saving) {
+      bypass.current = false
+      return
+    }
+    function unload(e: BeforeUnloadEvent) {
+      if (bypass.current) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    function route(e: Event) {
+      if (bypass.current) return
+      e.preventDefault()
+      confirm((e as CustomEvent<() => void>).detail)
+    }
+    window.addEventListener('beforeunload', unload)
+    window.addEventListener('qms-before-leave', route)
+    return () => {
+      window.removeEventListener('beforeunload', unload)
+      window.removeEventListener('qms-before-leave', route)
+    }
+  }, [dirty, saving])
+  return { confirm, proceed }
+}
 const opts = (values: string[]) => values.map((value) => ({ value, label: value }))
 const dateInput = (date: string | Date = new Date()) => {
   const d = new Date(date)
@@ -148,6 +213,17 @@ const canReview = (user: any) => ['admin', 'supervisor'].includes(user.role)
 const canEnter = (user: any) => canReview(user) || user.role === 'inspector'
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const jsonBody = (data: unknown, method = 'POST') => ({ method, body: JSON.stringify(data) })
+function newRequestId() {
+  // getRandomValues is also available on HTTP origins on the plant network.
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+// Retain the same key when a File moves from the new sheet to its saved detail view.
+const uploadKeys = new WeakMap<File, string>()
 const queueNames = ['本人草稿', '待复核', '异常', '待补录']
 const statuses = ['草稿', '待复核', '已审核', '已退回', '已作废', '仅归档']
 const colors: Record<string, string> = {
@@ -441,13 +517,29 @@ function freshReadings(template: Template, count: number, prior: Reading[] = [])
     samples.set(reading.sample, (samples.get(reading.sample) ?? 0) + 1)
     present.set(reading.item_code, samples)
   }
-  for (let n = 1; n <= count; n++) {
+  const samples = new Set(prior.map((r) => r.sample).filter(Boolean))
+  for (let n = 1; samples.size < count; n++) samples.add(String(n))
+  for (const sample of samples) {
     for (const item of template.items) {
-      const existing = present.get(item.code)?.get(String(n)) ?? 0
-      for (let i = existing; i < (item.repeat || 1); i++) result.push(newReading(item, String(n)))
+      const existing = present.get(item.code)?.get(sample) ?? 0
+      for (let i = existing; i < (item.repeat || 1); i++) result.push(newReading(item, sample))
     }
   }
   return result
+}
+function rawProblem(rule: Rule, raw: string) {
+  const value = raw?.trim()
+  if (!value || value === '未测' || value === '不适用') return ''
+  if (rule.type === 'number' && !/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(value))
+    return '请输入数值，单位无需粘贴'
+  if (rule.type === 'pass' && !['合格', '不合格'].includes(value)) return '请填写合格或不合格'
+  if (rule.type === 'enum' && !rule.options.includes(value)) return '可选值为 ' + rule.options.join(' / ')
+  return ''
+}
+function appliedValue(r: Reading, raw: string): Reading {
+  if (r.raw === raw) return r
+  // A previous converted number cannot be attributed to a replacement reading.
+  return { ...r, raw, converted: '', basis: '', result: undefined, reason: undefined }
 }
 function ReadingTable({
   readings,
@@ -466,6 +558,10 @@ function ReadingTable({
   const [instrument, setInstrument] = useState('')
   const [condition, setCondition] = useState('')
   const [batchOpen, setBatchOpen] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteText, setPasteText] = useState('')
+  const [pasteStart, setPasteStart] = useState(1)
+  const [undo, setUndo] = useState<{ before: Reading[]; after: Reading[] } | null>(null)
   const table = useRef<HTMLTableElement>(null)
   const rules = new Map(template.items.map((item) => [item.code, item]))
   const row = extra === null ? undefined : readings[extra]
@@ -486,7 +582,16 @@ function ReadingTable({
   }
   function change(index: number, patch: Partial<Reading>) {
     setReadings(
-      readings.map((r, i) => (i === index ? { ...r, ...patch, result: undefined, reason: undefined } : r))
+      readings.map((r, i) =>
+        i === index
+          ? {
+              ...(patch.raw === undefined ? r : appliedValue(r, patch.raw)),
+              ...patch,
+              result: undefined,
+              reason: undefined,
+            }
+          : r
+      )
     )
   }
   function focus(index: number) {
@@ -502,39 +607,51 @@ function ReadingTable({
       else (e.currentTarget as HTMLElement).blur()
     }
   }
+  function checkPaste(text: string, index: number) {
+    const cells = !text
+      ? []
+      : text
+          .replace(/\r\n?/g, '\n')
+          .replace(/\n$/, '')
+          .split(/[\n\t]/)
+          .map((v) => v.trim())
+    if (!Number.isInteger(index) || index < 0 || index >= readings.length)
+      return { cells, error: '请填写有效的起始行号' }
+    if (cells.length > readings.length - index)
+      return { cells, error: '粘贴内容超过剩余行数，请增加测点或检查选区' }
+    for (let i = 0; i < cells.length; i++) {
+      const rule = rules.get(readings[index + i].item_code)
+      if (!rule) return { cells, error: '第 ' + (index + i + 1) + ' 行无对应模板项目' }
+      const issue = rawProblem(rule, cells[i])
+      if (issue) return { cells, error: '第 ' + (index + i + 1) + ' 行「' + rule.name + '」' + issue }
+    }
+    return { cells, error: '' }
+  }
+  const preview = checkPaste(pasteText, pasteStart - 1)
+  function applyPaste(cells: string[], index: number) {
+    const after = readings.map((r, i) =>
+      i < index || i >= index + cells.length ? r : appliedValue(r, cells[i - index])
+    )
+    setUndo({ before: readings, after })
+    setReadings(after)
+    setPasteOpen(false)
+    setPasteText('')
+    message.success('已粘贴 ' + cells.length + ' 项读数')
+    focus(Math.min(index + cells.length, readings.length - 1))
+  }
+  function openPaste(index = 0, text = '') {
+    setPasteText(text)
+    setPasteStart(index + 1)
+    setPasteOpen(true)
+  }
   function paste(e: ClipboardEvent, index: number) {
     const text = e.clipboardData.getData('text/plain')
     if (!/[\t\n\r]/.test(text)) return
     e.preventDefault()
-    const cells = text
-      .replace(/\r\n?/g, '\n')
-      .replace(/\n$/, '')
-      .split(/[\n\t]/)
-      .map((v) => v.trim())
-    if (cells.length > readings.length - index) {
-      message.warning('粘贴内容超过剩余行数，请增加测点或检查选区')
-      return
-    }
-    for (let i = 0; i < cells.length; i++) {
-      const rule = rules.get(readings[index + i].item_code)
-      if (!rule || !cells[i] || ['未测', '不适用'].includes(cells[i])) continue
-      if (
-        (rule.type === 'pass' && !['合格', '不合格'].includes(cells[i])) ||
-        (rule.type === 'enum' && !rule.options.includes(cells[i]))
-      ) {
-        message.warning('第 ' + (i + 1) + ' 格不是「' + rule.name + '」的可选值，未写入')
-        return
-      }
-    }
-    setReadings(
-      readings.map((r, i) =>
-        i < index || i >= index + cells.length
-          ? r
-          : { ...r, raw: cells[i - index], result: undefined, reason: undefined }
-      )
-    )
-    message.success('已粘贴 ' + cells.length + ' 项读数')
-    focus(Math.min(index + cells.length, readings.length - 1))
+    const { cells, error } = checkPaste(text, index)
+    if (error || readings.slice(index, index + cells.length).some((r) => r.raw != null && r.raw !== '')) {
+      openPaste(index, text)
+    } else applyPaste(cells, index)
   }
   function addRow(index: number) {
     const next = [...readings]
@@ -557,6 +674,21 @@ function ReadingTable({
         </div>
         {editing && (
           <div className="qa-row">
+            {undo?.after === readings && (
+              <Button
+                size="small"
+                icon={<Undo2 size={14} />}
+                onClick={() => {
+                  setReadings(undo.before)
+                  setUndo(null)
+                }}
+              >
+                撤销粘贴
+              </Button>
+            )}
+            <Button size="small" icon={<ClipboardPaste size={14} />} onClick={() => openPaste()}>
+              批量粘贴
+            </Button>
             {absent.length > 0 && (
               <Button size="small" icon={<Plus size={14} />} onClick={addMissing}>
                 补齐模板项目
@@ -570,8 +702,7 @@ function ReadingTable({
       </div>
       {editing && (
         <div className="qa-fields-note">
-          * 为必检项。实测值支持 Excel
-          连续粘贴、回车换行。点击「更多」填写工况、换算或标记未测。保存后由系统判定。
+          * 为必检项。实测值可从 Excel 按行粘贴，回车跳至下一项。修改原值将清除旧换算值，请在「更多」中补录。
         </div>
       )}
       <div className="qa-table-wrap">
@@ -602,10 +733,12 @@ function ReadingTable({
               const options =
                 rule.type === 'pass' ? ['合格', '不合格'] : rule.type === 'enum' ? rule.options : undefined
               const label = rule.name + ' 实测值 ' + (i + 1)
+              const issue = editing ? rawProblem(rule, r.raw) : ''
               return (
                 <tr key={i}>
                   <td className="qa-wide-mobile">
                     <span className="qa-code">
+                      {editing && <span className="qa-row-number">{i + 1}</span>}
                       {rule.required && <span className="qa-error">* </span>}
                       {rule.name}
                     </span>
@@ -668,6 +801,8 @@ function ReadingTable({
                       ) : (
                         <Input
                           data-raw={i}
+                          aria-invalid={!!issue}
+                          status={issue ? 'error' : undefined}
                           aria-label={label}
                           inputMode={rule.type === 'number' ? 'decimal' : 'text'}
                           onKeyDown={(e) => enter(e, i)}
@@ -682,6 +817,7 @@ function ReadingTable({
                         {r.raw === '' || r.raw == null ? '空值' : r.raw} {r.unit}
                       </strong>
                     )}
+                    {issue && <span className="qa-error">{issue}</span>}
                     {r.converted != null && r.converted !== '' && (
                       <div className="qa-subtle">
                         换算 {r.converted} {r.unit} · {r.basis}
@@ -733,6 +869,66 @@ function ReadingTable({
           </tbody>
         </table>
       </div>
+      <Modal
+        title="批量粘贴实测值"
+        open={pasteOpen}
+        onCancel={() => {
+          setPasteOpen(false)
+          setPasteText('')
+        }}
+        okText="写入读数"
+        cancelText="取消"
+        okButtonProps={{ disabled: !!preview.error || !preview.cells.length }}
+        onOk={() => applyPaste(preview.cells, pasteStart - 1)}
+      >
+        <div className="qa-dialog qa-stack">
+          <Field label="起始行号">
+            <Input
+              type="number"
+              min={1}
+              max={readings.length}
+              value={pasteStart || ''}
+              onChange={(e) => setPasteStart(Number(e.target.value))}
+            />
+          </Field>
+          <Field label="实测值">
+            <Input.TextArea
+              rows={4}
+              placeholder="每行一个读数，或粘贴 Excel 选区"
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+            />
+          </Field>
+          <span className="qa-subtle">
+            从左到右逐行写入。空单元格将清空对应读数，变更原值将清除旧换算值。
+          </span>
+          {preview.error ? (
+            <Alert type="error" showIcon title={preview.error + '，尚未写入'} />
+          ) : (
+            preview.cells.length > 0 && (
+              <>
+                <strong>即将写入 {preview.cells.length} 格</strong>
+                <div className="qa-paste-preview">
+                  {preview.cells.map((value, i) => {
+                    const reading = readings[pasteStart + i - 1]
+                    return (
+                      <div key={i}>
+                        <span>
+                          {pasteStart + i} · {rules.get(reading.item_code)?.name}{' '}
+                          {reading.sample && ' · 样件 ' + reading.sample}
+                        </span>
+                        <span>
+                          {reading.raw || '空值'} → {value || '空值'} {reading.unit}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
+            )
+          )}
+        </div>
+      </Modal>
       <Modal
         title={row ? rules.get(row.item_code)?.name + ' · 读数设置' : ''}
         open={!!row}
@@ -881,7 +1077,7 @@ function ObjectSummary({ obj }: { obj: any }) {
     </div>
   )
 }
-function Sheet({ user, go, param, page }: Props) {
+function Sheet({ user, go, param, page, recovery }: Props & { recovery: RefObject<Recovery | null> }) {
   const { message, modal } = App.useApp()
   const [sheet, setSheet] = useState<RecordData>(emptySheet)
   const [saved, setSaved] = useState<RecordData | null>(null)
@@ -897,6 +1093,12 @@ function Sheet({ user, go, param, page }: Props) {
   const [reason, setReason] = useState('')
   const [release, setRelease] = useState('未放行')
   const [busy, setBusy] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const savingNow = useRef(false)
+  const requestId = useRef<string | null>(null)
+  const [conflictId, setConflictId] = useState<number>()
+  const guard = useDiscardGuard(dirty || queued.length > 0, saving)
   const [showConditions, setShowConditions] = useState(false)
   const [enteredCount, setCount] = useState<number>()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -922,13 +1124,18 @@ function Sheet({ user, go, param, page }: Props) {
         ...(obj?.kind === '轴承' ? ['质保书编号'] : ['测量截面', '测量方向']),
       ]
   const optionalKeys = ['控制方式', '负载', '频率（Hz）', '转矩（N·m）', '冷却条件']
-  const patch = (p: Partial<RecordData>) => setSheet((s) => ({ ...s, ...p }))
+  function patch(p: Partial<RecordData>) {
+    setDirty(true)
+    setSheet((s) => ({ ...s, ...p }))
+  }
   const fail = (err: unknown) => {
     const text = errorText(err)
     setError(text)
     message.error(text)
   }
   function display(data: RecordData) {
+    setConflictId(undefined)
+    setDirty(false)
     setSaved(data)
     setSheet(data)
     setCode(data.code)
@@ -969,6 +1176,22 @@ function Sheet({ user, go, param, page }: Props) {
       snapshot: t,
       readings: keep ? d.readings : freshReadings(t, samples),
     })
+  }
+  function switchTemplate(t: Template, d: RecordData) {
+    if (d.template_id === t.id) return
+    const apply = () => {
+      setDirty(true)
+      choose(t, d)
+    }
+    if (d.readings.some((r) => r.raw || r.condition || r.instrument || r.basis || r.measured_at)) {
+      modal.confirm({
+        title: '切换模板并清空当前读数？',
+        content: '检验项目与测点将按所选模板重新生成。',
+        okText: '切换模板',
+        cancelText: '继续编辑',
+        onOk: apply,
+      })
+    } else apply()
   }
   async function match(input: string, current = sheet) {
     const key = input.trim()
@@ -1014,7 +1237,16 @@ function Sheet({ user, go, param, page }: Props) {
     }
   }
   useEffect(() => {
-    if (page === 'detail') void load(param)
+    const pending = recovery.current
+    recovery.current = null
+    if (page === 'detail' && pending && String(pending.sheet.id) === param) {
+      display(pending.sheet)
+      setQueued(pending.queued)
+      setFiles(pending.files)
+      setObj(pending.obj)
+      setError(pending.error)
+      setLoading(false)
+    } else if (page === 'detail') void load(param)
     else if (param) void match(param)
   }, [])
   function startEdit() {
@@ -1024,12 +1256,15 @@ function Sheet({ user, go, param, page }: Props) {
     if (isArchive) void match(sheet.code, revised)
   }
   function cancel() {
-    if (saved) {
-      display(saved)
-      setQueued([])
-    } else go('inspections')
+    guard.confirm(() => {
+      if (saved) {
+        display(saved)
+        setQueued([])
+      } else go('inspections')
+    })
   }
   function recheck() {
+    requestId.current = null
     const revised = {
       ...emptySheet(),
       code: sheet.code,
@@ -1051,24 +1286,35 @@ function Sheet({ user, go, param, page }: Props) {
     setQueued((q) => [...q, ...selected])
     input.value = ''
   }
-  async function upload(id: number) {
-    for (let i = 0; i < queued.length; i++) {
-      const body = new FormData()
-      body.append('file', queued[i])
-      await api(base + id + '/files', { method: 'POST', body })
-      setQueued(queued.slice(i + 1))
+  async function createDraft(payload: RecordData): Promise<RecordData> {
+    requestId.current ??= newRequestId()
+    // A conflict response includes the id of the existing sheet, in addition to the error text.
+    // Keep the same key until the user starts a different inspection, even on a lost response.
+    const body = JSON.stringify({ ...payload, client_request_id: requestId.current })
+    const uncertain = '暂未收到建单确认，请保留当前页面和原内容，再次保存以找回原单。'
+    let response: Response
+    let data
+    try {
+      response = await fetch('/api/inspections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      })
+      data = await response.json()
+    } catch {
+      throw new Error(uncertain)
     }
-  }
-  async function refreshFiles(id: number) {
-    const [data, attachments] = await Promise.all([
-      api<RecordData>(base + id),
-      api<FileInfo[]>(base + id + '/files'),
-    ])
-    setFiles(attachments)
-    setSheet(data)
-    setSaved(data)
+    if (!response.ok) {
+      if (response.status === 401) window.dispatchEvent(new Event('expired'))
+      if (response.status === 409 && Number.isInteger(data?.inspection_id)) setConflictId(data.inspection_id)
+      if (response.status >= 500) throw new Error(uncertain)
+      throw new Error(typeof data?.detail === 'string' ? data.detail : '建单失败，请核对录入内容')
+    }
+    if (!data?.id) throw new Error(uncertain)
+    return data
   }
   async function persist(submit = false) {
+    if (savingNow.current || busy) return
     if (editing && (!template || !obj || !sheet.code || sheet.code !== code.trim())) {
       fail('请先匹配对象编号和检验模板')
       return
@@ -1081,43 +1327,105 @@ function Sheet({ user, go, param, page }: Props) {
       fail('请先点击「生成读数」确认抽样数')
       return
     }
+    if (editing && template) {
+      const lookup = new Map(template.items.map((r) => [r.code, r]))
+      const invalid = sheet.readings.findIndex((r) => {
+        const rule = lookup.get(r.item_code)
+        return rule && !!rawProblem(rule, r.raw)
+      })
+      if (invalid >= 0) {
+        const input = document.querySelector<HTMLElement>('[data-raw="' + invalid + '"]')
+        input?.focus()
+        input?.scrollIntoView({ block: 'center' })
+        fail('请先修正第 ' + (invalid + 1) + ' 行的实测值')
+        return
+      }
+    }
+    savingNow.current = true
+    setSaving(true)
     setBusy(true)
     setError('')
-    let id = sheet.id
-    let stored = false
+    setConflictId(undefined)
+    // Keep the server's exact version string. Serializing a JS Date loses microseconds.
+    let record = editing ? null : sheet
+    let uploaded = 0
+    let phase: '保存' | '上传' | '提交' = '保存'
+    function detail(data: RecordData, pending?: Recovery) {
+      const id = String(data.id)
+      if (page === 'detail' && id === param) return false
+      recovery.current = pending || null
+      guard.proceed()
+      go('detail', id)
+      return true
+    }
     try {
       if (editing) {
-        const data = await api<RecordData>(
-          id ? base + id : '/inspections',
-          jsonBody(
-            {
-              ...sheet,
-              details: isBatch && count ? { ...sheet.details, 抽样数: String(count) } : sheet.details,
-              inspected_at: new Date(sheet.inspected_at).toISOString(),
-            },
-            id ? 'PUT' : 'POST'
-          )
-        )
-        id = data.id!
-        stored = true
-        display(data)
-      }
-      if (!id) throw new Error('未生成检验单号')
-      await upload(id)
-      if (submit) await api(base + id + '/submit', jsonBody({}))
-      message.success(submit ? '已提交复核，请由另一位质量主管复核' : stored ? '草稿已保存' : '附件已上传')
-      if (page !== 'detail' || String(id) !== param) go('detail', String(id))
-      else await load(String(id))
-    } catch (e) {
-      if (id && (stored || !editing)) {
-        try {
-          await refreshFiles(id)
-        } catch {
-          /* Preserve the original error. */
+        const payload = {
+          ...sheet,
+          updated_at: saved?.updated_at,
+          details: isBatch && count ? { ...sheet.details, 抽样数: String(count) } : sheet.details,
+          inspected_at: new Date(sheet.inspected_at).toISOString(),
+        }
+        record = sheet.id
+          ? await api<RecordData>(base + sheet.id, jsonBody(payload, 'PUT'))
+          : await createDraft(payload)
+        display(record)
+        if (!sheet.id && record.replayed) {
+          // The server returns the latest record, which a colleague may already have changed.
+          // A replay must never implicitly upload or submit that new version.
+          const attachments = await api<FileInfo[]>(base + record.id + '/files').catch(() => [])
+          const error = '已找回检验单 ' + record.no + '，未重复建单。请核对当前内容，再处理附件或提交复核。'
+          detail(record, { sheet: record, files: attachments, queued, obj, error })
+          return
         }
       }
-      fail((stored ? '草稿已保存。' : '') + errorText(e))
+      if (!record?.id) throw new Error('未生成检验单号')
+      const path = base + record.id
+      phase = '上传'
+      for (const file of queued) {
+        const body = new FormData()
+        const uploadId = uploadKeys.get(file) || newRequestId()
+        uploadKeys.set(file, uploadId)
+        body.append('upload_request_id', uploadId)
+        body.append('file', file)
+        await api(path + '/files', { method: 'POST', body })
+        setQueued(queued.slice(++uploaded))
+      }
+      if (submit) {
+        phase = '提交'
+        record = await api<RecordData>(path + '/submit', jsonBody({ updated_at: record.updated_at }))
+      }
+      message.success(submit ? '已提交复核，请由另一位质量主管复核' : editing ? '草稿已保存' : '附件已上传')
+      if (!detail(record)) {
+        display(record)
+        if (uploaded > 0)
+          await api<FileInfo[]>(path + '/files')
+            .then(setFiles)
+            .catch(() => fail('文件已上传，暂时无法刷新列表，请刷新页面核对。'))
+      }
+    } catch (e) {
+      if (record?.id && phase !== '保存') {
+        // Never replace the version used by this operator with a concurrently changed sheet.
+        const remaining = queued.slice(uploaded)
+        const attachments = uploaded
+          ? await api<FileInfo[]>(base + record.id + '/files').catch(() => files)
+          : files
+        const description =
+          phase === '上传'
+            ? '附件「' + remaining[0]?.name + '」上传失败，剩余 ' + remaining.length + ' 份待上传。'
+            : '提交复核失败。'
+        const error = '检验单 ' + record.no + ' 已保存。' + description + errorText(e)
+        if (!detail(record, { sheet: record, files: attachments, queued: remaining, obj, error })) {
+          setFiles(attachments)
+          fail(error)
+        }
+      } else {
+        if (!sheet.id) setDirty(true)
+        fail(e)
+      }
     } finally {
+      savingNow.current = false
+      setSaving(false)
       setBusy(false)
     }
   }
@@ -1137,7 +1445,7 @@ function Sheet({ user, go, param, page }: Props) {
     try {
       const data = await api<RecordData>(
         base + sheet.id + '/' + action,
-        jsonBody({ reason, release, updated_at: sheet.updated_at })
+        jsonBody({ reason, release, updated_at: saved?.updated_at })
       )
       display(data)
       setAction('')
@@ -1154,6 +1462,11 @@ function Sheet({ user, go, param, page }: Props) {
       message.warning('请填写 1 至 1000 的整数')
       return
     }
+    const sampleIds = new Set(sheet.readings.map((r) => r.sample).filter(Boolean))
+    if (sampleIds.size > count) {
+      message.warning('已有 ' + sampleIds.size + ' 个样件号，请核对后再调整抽样数。已有读数已保留。')
+      return
+    }
     if (count * template.items.reduce((n, r) => n + r.repeat, 0) > 5000) {
       message.warning('单次录入最多生成 5000 条读数，请分单操作')
       return
@@ -1167,6 +1480,8 @@ function Sheet({ user, go, param, page }: Props) {
     const switched = !!sheet.code && ![sheet.code, obj?.serial_no].includes(input.trim())
     const rematch = () => {
       if (switched) {
+        requestId.current = null
+        setConflictId(undefined)
         setObj(null)
         setMatches([])
         setCount(undefined)
@@ -1219,7 +1534,10 @@ function Sheet({ user, go, param, page }: Props) {
             min={1}
             max={1000}
             value={count || ''}
-            onChange={(e) => setCount(Number(e.target.value))}
+            onChange={(e) => {
+              setDirty(true)
+              setCount(Number(e.target.value))
+            }}
             onPressEnter={generate}
           />
           <Button onClick={generate}>生成读数</Button>
@@ -1282,7 +1600,7 @@ function Sheet({ user, go, param, page }: Props) {
             </Button>
             <Button onClick={() => go('trace', sheet.code)}>查看追溯</Button>
             {editable && (
-              <Button icon={<Pencil size={16} />} onClick={startEdit}>
+              <Button disabled={busy} icon={<Pencil size={16} />} onClick={startEdit}>
                 {isArchive ? '补录检验' : '编辑'}
               </Button>
             )}
@@ -1303,7 +1621,31 @@ function Sheet({ user, go, param, page }: Props) {
           状态 {sheet.status}　结论 {sheet.result}　放行状态 {sheet.release}
         </p>
       </div>
-      {!!error && <Alert showIcon type="error" title={error} closable onClose={() => setError('')} />}
+      {!!error && (
+        <Alert
+          className="qa-sheet-error"
+          showIcon
+          type={error.startsWith('已找回检验单') ? 'info' : 'error'}
+          title={error}
+          closable
+          onClose={() => setError('')}
+          action={
+            conflictId ? (
+              <Button size="small" href={'#/detail/' + conflictId} target="_blank" rel="noopener noreferrer">
+                查看原单
+              </Button>
+            ) : sheet.id && !editing && queued.length > 0 && canUpload ? (
+              <Button size="small" disabled={busy} onClick={() => persist(false)}>
+                {error.startsWith('已找回检验单') ? '上传剩余附件' : '重试上传'}
+              </Button>
+            ) : sheet.id && /修改|刷新|锁定|状态/.test(error) ? (
+              <Button size="small" onClick={() => guard.confirm(() => load(String(sheet.id)))}>
+                加载最新版本
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {!editing && !!sheet.issues?.length && (
         <Alert
           showIcon
@@ -1329,7 +1671,10 @@ function Sheet({ user, go, param, page }: Props) {
                 autoFocus={!code}
                 prefix={<Search size={16} color="#8191a9" />}
                 placeholder="输入或扫描内部码 / 出厂编号"
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  setDirty(true)
+                  setCode(e.target.value)
+                }}
                 onPressEnter={() => matchAgain()}
               />
               {!sheet.id && !sheet.parent_id && <Scan onCode={(value) => matchAgain(value)} />}
@@ -1347,7 +1692,7 @@ function Sheet({ user, go, param, page }: Props) {
                   }))}
                   value={sheet.template_id}
                   onChange={(id) =>
-                    choose(
+                    switchTemplate(
                       matches.find((t) => t.id === id)!,
                       sheet
                     )
@@ -1596,6 +1941,7 @@ function Sheet({ user, go, param, page }: Props) {
           <span className="qa-subtle">
             {sheet.readings.filter((r) => r.raw != null && r.raw !== '').length} / {sheet.readings.length}{' '}
             已填写
+            {dirty && <span className="qa-unsaved"> · 未保存</span>}
           </span>
           <div className="qa-actions">
             <Button disabled={busy} onClick={cancel}>
@@ -1696,10 +2042,11 @@ function Sheet({ user, go, param, page }: Props) {
 }
 
 export default function Inspection(props: Props) {
+  const recovery = useRef<Recovery | null>(null)
   const key = props.page + '/' + props.param
   if (props.page === 'inspections') return <List key={key} {...props} />
   if (props.page === 'templates') return <Templates key={key} {...props} />
-  return <Sheet key={key} {...props} />
+  return <Sheet key={key} {...props} recovery={recovery} />
 }
 
 function blankItem(hdForm = false): Rule {
@@ -1748,6 +2095,8 @@ function Templates({ user }: Props) {
   const [templates, setTemplates] = useState<Template[]>([])
   const [draft, setDraft] = useState<Template | null>(null)
   const [busy, setBusy] = useState(false)
+  const [modified, setModified] = useState(false)
+  const guard = useDiscardGuard(modified, busy && !!draft)
   const [err, setErr] = useState('')
   const [text, setText] = useState('')
   const [status, setStatus] = useState('')
@@ -1780,6 +2129,7 @@ function Templates({ user }: Props) {
     void fetchAll()
   }, [])
   function revise(patch: Partial<Template>) {
+    setModified(true)
     setDraft((d) => (d ? { ...d, ...patch } : d))
   }
   function update(index: number, patch: Partial<Rule>) {
@@ -1791,6 +2141,7 @@ function Templates({ user }: Props) {
     revise({ items })
   }
   function open(data: Template | null) {
+    setModified(false)
     setDraft(data)
     setErr('')
     window.scrollTo({ top: 0 })
@@ -1806,7 +2157,7 @@ function Templates({ user }: Props) {
     try {
       await api<Template>(
         draft.id ? '/templates/' + draft.id : '/templates',
-        jsonBody(draft, draft.id ? 'PUT' : 'POST')
+        jsonBody({ ...draft, updated_at: draft.updated_at }, draft.id ? 'PUT' : 'POST')
       )
       message.success('已保存模板草稿')
       open(null)
@@ -1826,7 +2177,10 @@ function Templates({ user }: Props) {
     setBusy(true)
     setErr('')
     try {
-      const updated = await api<Template>('/templates/' + t.id + '/' + action, { method: 'POST' })
+      const updated = await api<Template>(
+        '/templates/' + t.id + '/' + action,
+        jsonBody({ updated_at: t.updated_at })
+      )
       message.success(
         action === 'copy' ? '已生成新版本草稿' : action === 'publish' ? '已发布模板' : '已停用模板'
       )
@@ -1988,7 +2342,7 @@ function Templates({ user }: Props) {
     <div className="qa-screen">
       <div className="qa-between">
         <div className="qa-row">
-          <Button icon={<ArrowLeft size={16} />} onClick={() => open(null)}>
+          <Button icon={<ArrowLeft size={16} />} onClick={() => guard.confirm(() => open(null))}>
             模板列表
           </Button>
           <strong>{draft.id ? draft.name + ' · V' + draft.version : '新建检验模板'}</strong>
@@ -2271,7 +2625,7 @@ function Templates({ user }: Props) {
       </section>
       {!locked && (
         <section className="qa-box qa-footer qa-actions">
-          <Button onClick={() => open(null)}>取消</Button>
+          <Button onClick={() => guard.confirm(() => open(null))}>取消</Button>
           <Button type="primary" loading={busy} icon={<Save size={16} />} onClick={save}>
             保存模板草稿
           </Button>
