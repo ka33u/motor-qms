@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import io
+import json
 import math
 import os
 import platform
@@ -151,11 +152,34 @@ def a07(env, folder):
     run(env, PYTHON, "-m", "server.manage", "demo")
     print("A07 PostgreSQL, Alembic", sql(env, "SELECT version(),version_num FROM alembic_version"))
     original, hashes = evidence(env)
+    attachment = b"incident,checks\nA07,1\n"
     with api_server(env) as addr, session(addr, env["DEMO_PASSWORD"]) as client:
         assert (
             client.get("objects/by-code", params={"code": "M-001"}).raise_for_status().json()["code"]
             == "M-001"
         )
+        sheet = client.get("inspections", params={"q": "M-001"}).raise_for_status().json()["items"][0]
+        incident = (
+            client.post(
+                "incidents/report",
+                data={
+                    "data": json.dumps(
+                        dict(
+                            title="隔离恢复测试",
+                            description="核对现场附件及检验单关联",
+                            code="M-001",
+                            inspection_id=sheet["id"],
+                        )
+                    )
+                },
+                files={"files": ("A07.csv", attachment, "text/csv")},
+            )
+            .raise_for_status()
+            .json()
+        )
+        client.post(
+            f"incidents/{incident['id']}/claim", json={"version": incident["version"]}
+        ).raise_for_status()
     run(env, "pg_ctl", "-l", str(folder / "postgres.log"), "-w", "restart")
     assert evidence(env)[0] == original
     backup = str(folder / "backup")
@@ -166,6 +190,13 @@ def a07(env, folder):
     assert evidence(recovered, RESTORED)[0] == original
     assert sql(recovered, "SELECT count(*) FROM sessions", RESTORED) == [(0,)]
     with api_server(recovered) as addr, session(addr, env["DEMO_PASSWORD"]) as client:
+        restored = client.get(f"incidents/{incident['id']}").raise_for_status().json()
+        assert restored["no"] == incident["no"] and restored["inspection_id"] == sheet["id"]
+        assert restored["status"] == "处理中" and len(restored["events"]) == 2
+        doc = restored["files"][0]
+        assert doc["sha256"] == hashlib.sha256(attachment).hexdigest()
+        assert client.get(f"files/{doc['id']}").raise_for_status().content == attachment
+        print("A07 PASS · restored incident, inspection reference, two events and original attachment")
         trace = client.get("trace", params={"code": "M-001"}).raise_for_status().json()
         assert {p["code"] for p in trace["parts"]} == {"S-001", "B-1208", "B-1211"}
         assert {f["id"] for item in trace["timeline"] for f in item["files"]} == set(hashes)

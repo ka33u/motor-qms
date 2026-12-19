@@ -19,10 +19,13 @@ PostgreSQL 为业务事实源。主键和外键保持稳定，编号用于显示
 | imports | batch_no、file_id、parser_version、kind、archive_key、created_by | 保留导入人、源文件与解析版本。归档按对象、日期、类型、来源和内容防重 |
 | import_rows | import_id、row_no、inspection_id、source、device_run、line_key、digest、duplicate | 保留原表行号。权威业务行以来源、设备流水和行标识唯一 |
 | users、sessions | username、name、role、scope、active、must_change、last_login_at、account_version、password_hash、token、expires | Argon2 口令散列，数据库存随机会话令牌的摘要。12 小时有效期。改权限或停用其他人员时撤销其会话 |
+| incidents | no、occurred_at、reporter_id、assignee_id、category、severity、status、version、work_order、object_id、inspection_id | 异常单。对象、检验单可空。同一用户的 client_request_id 唯一 |
+| incident_events | incident_id、version、actor_id、action、note、from_status、to_status、assignee_id | 一次提交或操作生成一条处理记录，异常单与版本唯一 |
+| incident_files | incident_id、file_id | 指向 files 受控原件，按工单范围授权 |
 | audit_log | user_id、action、target、before_data、after_data、created_at | 记录变更前后值，密码不进入日志。受控角色可查询详情 |
 | exports | created_by、scope、filters、state、total | 全匹配流式 CSV。目录 DATA_DIR/exports。仅创建人且权限、范围仍满足时可取回 |
 | settings | key、value | demo 标记决定界面是否显示模拟数据 |
-| alembic_version | version_num | 迁移 001 基础、002 检验与文件关联、003 导入、004 账号与导出索引、005 建单防重、006 手动上传防重 |
+| alembic_version | version_num | 迁移 001 基础、002 检验与文件关联、003 导入、004 账号与导出索引、005 建单防重、006 手动上传防重、007 每日异常 |
 
 ## 状态与判定
 
@@ -40,6 +43,7 @@ PostgreSQL 为业务事实源。主键和外键保持稳定，编号用于显示
 | --- | --- |
 | 登录与退出 | POST /login、POST /logout、GET /me、GET /health |
 | 工作台 | GET /home |
+| 每日异常 | GET 或 POST /incidents，POST /incidents/report，GET /incidents/summary、/incidents/export、/incidents/{id}、/incidents/{id}/assignees，POST /incidents/{id}/{action}。详见[流程与请求字段](INCIDENTS.md) |
 | 资料 | GET /objects、/objects/by-code、/catalog、/issues；POST /objects、/objects/{id}/serial、/catalog、/issues |
 | 模板 | GET /templates、/templates/match，POST /templates，PUT /templates/{id}，POST /templates/{id}/{copy、publish、disable} |
 | 检验 | GET 或 POST /inspections，GET 或 PUT /inspections/{id}，POST /inspections/{id}/{submit、approve、return、correct、void} |

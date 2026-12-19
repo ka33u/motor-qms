@@ -4,7 +4,7 @@ import Account from './Account'
 import Trace from './Trace'
 import Imports from './Imports'
 import { createRoot } from 'react-dom/client'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { App, Button, ConfigProvider, Input, Drawer, Spin, Alert, Empty, Tag, Form, Dropdown } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import {
@@ -25,6 +25,7 @@ import {
   Files,
   ClipboardClock,
   TriangleAlert,
+  CircleAlert,
   FilePenLine,
   CalendarDays,
   KeyRound,
@@ -41,10 +42,17 @@ import { api, send, roles, Props, dateTime, mayLeave } from './api'
 import { Motor } from './Motor'
 import Inspection from './Inspection'
 import './style.css'
+import './incidents.css'
+
+const Incidents = lazy(() => import('./Incidents'))
+const reporting = (param: string) =>
+  param === 'new' || param.startsWith('inspection-') || param.startsWith('object-')
+const incidentWriter = (user: any) => ['admin', 'inspector', 'supervisor', 'assembler'].includes(user.role)
 
 const nav: any[] = [
   ['home', '工作台', LayoutDashboard],
   ['inspections', '检验中心', ClipboardCheck],
+  ['incidents', '每日异常', CircleAlert],
   ['imports', '导入与归档', FolderUp],
   ['assembly', '装配与换件', Layers],
   ['trace', '质量追溯', Network],
@@ -91,7 +99,7 @@ function Login({ login }: any) {
           <h1>电机检验与质量追溯</h1>
           <p>来料检验　/　加工检验　/　出厂试验　/　装配追溯</p>
         </div>
-        <span>质量管理系统　·　V1.1</span>
+        <span>质量管理系统　·　V1.2</span>
       </section>
       <main>
         <div className="signin">
@@ -160,7 +168,7 @@ function Home({ user, go }: Props) {
                 <Icon size={22} />
               </span>
               <div>
-                {label}
+                {i === 2 ? '检验不合格' : label}
                 <b>{data.counts[i]}</b>
               </div>
               <ArrowUpRight size={17} />
@@ -168,6 +176,34 @@ function Home({ user, go }: Props) {
           )
         })}
       </section>
+      {data.incidents && (
+        <section className="card inc-strip">
+          <button className="inc-home-title" onClick={() => go('incidents')}>
+            <CircleAlert size={19} />
+            每日异常 <ChevronRight size={15} />
+          </button>
+          <div className="inc-home-nums">
+            {[
+              ['today', '今日发生'],
+              ['pending', '全部未结'],
+              ['assigned', '待我处理'],
+              ['urgent', '紧急未结'],
+            ].map(([key, label]) => (
+              <button key={key} onClick={() => go('incidents', key)}>
+                {label}
+                <b className={key === 'urgent' && data.incidents[key] ? 'inc-red' : ''}>
+                  {data.incidents[key]}
+                </b>
+              </button>
+            ))}
+          </div>
+          {incidentWriter(user) && (
+            <Button icon={<Plus size={16} />} onClick={() => go('incidents', 'new')}>
+              提交异常
+            </Button>
+          )}
+        </section>
+      )}
       <div className="home-body">
         <section className="card recent">
           <div className="between">
@@ -234,13 +270,15 @@ function Home({ user, go }: Props) {
           </section>
           <section className="card fast">
             <h3>常用功能</h3>
-            {[nav[3], nav[5], nav[6]].map(([key, label, Icon]) => (
-              <button key={key} onClick={() => go(key)}>
-                <Icon size={17} />
-                {label}
-                <ChevronRight size={16} />
-              </button>
-            ))}
+            {nav
+              .filter(([k]) => ['assembly', 'templates', 'admin'].includes(k))
+              .map(([key, label, Icon]) => (
+                <button key={key} onClick={() => go(key)}>
+                  <Icon size={17} />
+                  {label}
+                  <ChevronRight size={16} />
+                </button>
+              ))}
           </section>
         </aside>
       </div>
@@ -318,14 +356,16 @@ function Shell() {
   if (user.must_change) return profile
   const active = ['new', 'detail'].includes(page) ? 'inspections' : page
   const writable = ['admin', 'inspector', 'supervisor'].includes(user.role)
+  const incidentPage = page === 'incidents'
+  const incidentTitle = reporting(param) ? '提交异常' : /^\d+$/.test(param) ? '异常单详情' : '每日异常'
   const side = (
     <div className="side-content">
       <Logo />
       {nav.map(([key, label, Icon], i) =>
         key === 'imports' && !writable ? null : (
           <div key={key}>
-            {[0, 3, 5].includes(i) && (
-              <div className="side-label">{i === 0 ? '日常检验' : i === 3 ? '质量追溯' : '系统管理'}</div>
+            {[0, 4, 6].includes(i) && (
+              <div className="side-label">{i === 0 ? '日常检验' : i === 4 ? '质量追溯' : '系统管理'}</div>
             )}
             <button
               className={active === key ? 'chosen' : ''}
@@ -417,9 +457,9 @@ function Shell() {
           </Dropdown>
         </header>
         <div className="content">
-          <div className="title-bar">
+          <div className={'title-bar' + (incidentPage ? ' inc-heading' : '')}>
             <div>
-              <h1>{title[page]}</h1>
+              <h1>{incidentPage ? incidentTitle : title[page]}</h1>
               {page === 'home' && (
                 <div className="today">
                   <CalendarDays size={15} />
@@ -432,6 +472,11 @@ function Shell() {
                 </div>
               )}
             </div>
+            {incidentPage && incidentTitle === '每日异常' && incidentWriter(user) && (
+              <Button type="primary" icon={<Plus size={17} />} onClick={() => go('incidents', 'new')}>
+                提交异常
+              </Button>
+            )}
             {page === 'home' && (
               <div className="main-actions">
                 {writable && (
@@ -452,6 +497,10 @@ function Shell() {
           </div>
           {page === 'home' ? (
             <Home {...props} />
+          ) : page === 'incidents' ? (
+            <Suspense fallback={<Spin />}>
+              <Incidents {...props} />
+            </Suspense>
           ) : page === 'trace' ? (
             <Trace {...props} />
           ) : page === 'imports' ? (

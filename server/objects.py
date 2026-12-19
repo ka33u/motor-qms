@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 
 from .core import current_user, get_db, get_object, one, rows
 from .inspection import list_inspections
+from .incidents import stats
 
 router = APIRouter()
 DB, USER = Depends(get_db), Depends(current_user)
@@ -61,5 +62,6 @@ def home(db=DB, user=USER):
     )
     return dict(
         counts=list(counts.values()),
+        incidents=stats(db, user),
         recent=list_inspections(db, user, {"size": 8, "sort": "updated_at"})["items"],
     )

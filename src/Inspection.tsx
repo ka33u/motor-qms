@@ -45,6 +45,7 @@ import {
 import { api, dateTime } from './api'
 import type { Props } from './api'
 import HdTemplatePicker from './HdTemplatePicker'
+import IncidentLinks from './IncidentLinks'
 import Scan, { CodeLabel } from './Scan'
 import './inspection.css'
 
@@ -1799,6 +1800,7 @@ function Sheet({ user, go, param, page, recovery }: Props & { recovery: RefObjec
           {isArchive && <Alert type="warning" title="仅归档 · 待补录，尚无检验判定" />}
         </section>
       )}
+      {!editing && !!sheet.id && <IncidentLinks inspectionId={sheet.id} user={user} go={go} />}
       {template && (
         <div inert={busy}>
           <ReadingTable

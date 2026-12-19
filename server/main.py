@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DataError, IntegrityError
 
-from . import admin, core, files, hd02, imports, inspection, master, objects, trace
+from . import admin, core, files, hd02, imports, incidents, inspection, master, objects, trace
 from .core import ROOT
 from .files import LIMIT
 
@@ -20,7 +20,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="电机检验与质量追溯系统", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="电机检验与质量追溯系统", version="1.2.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -64,7 +64,7 @@ async def invalid(req, exc):
     return JSONResponse({"detail": "字段格式或数值范围有误"}, 422)
 
 
-for mod in [core, files, hd02, inspection, imports, objects, trace, master, admin]:
+for mod in [core, files, hd02, inspection, imports, objects, trace, master, admin, incidents]:
     app.include_router(mod.router, prefix="/api")
 
 frontend = ROOT / "dist"

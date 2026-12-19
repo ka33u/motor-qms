@@ -1,0 +1,213 @@
+.ir-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.ir-report .ir-tools input[type='file'][hidden] {
+  display: none !important;
+}
+.ir-report :is(input, textarea, button) {
+  scroll-margin-block: 95px;
+}
+.ir-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(338px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.ir-card {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.ir-card h3,
+.ir-linked strong,
+.ir-severity,
+.ir-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ir-card h3 svg,
+.ir-thumb {
+  color: #155bdb;
+}
+.ir-card .ir-hint {
+  color: #66758a;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ir-report .ir-card .ant-form-item {
+  margin: 0;
+  min-width: 0;
+}
+.ir-report .ir-card .ant-form-item:has(textarea) {
+  padding-bottom: 16px;
+}
+.ir-report .ir-card .ant-form-item-label {
+  padding-bottom: 6px;
+}
+.ir-report .ir-card .ant-form-item-label label,
+.ir-order label {
+  font-weight: 500;
+}
+.ir-fields,
+.ir-tools {
+  display: grid;
+  gap: 15px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ir-report .ant-segmented-item-label {
+  padding-inline: 4px;
+}
+.ir-severity {
+  justify-content: center;
+  gap: 5px;
+}
+.ir-severity::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2670dc;
+}
+.ir-severity[data-level='严重']::before {
+  background: #e58914;
+}
+.ir-severity[data-level='紧急']::before {
+  background: #d93540;
+}
+.ir-search .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+.ir-search .ant-btn:not(.ant-btn-icon-only) {
+  padding-inline: 10px;
+}
+.ir-order,
+.ir-linked,
+.ir-options,
+.ir-options button {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ir-order input[readonly] {
+  background: #f6f8fb;
+}
+.ir-error {
+  color: #b22d30;
+  overflow-wrap: anywhere;
+}
+.ir-linked,
+.ir-options button {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f5f8fd;
+  overflow-wrap: anywhere;
+}
+.ir-linked strong {
+  color: #155bdb;
+}
+.ir-linked span,
+.ir-options span {
+  font-size: 13px;
+  color: #526684;
+}
+.ir-options {
+  max-height: 228px;
+  overflow: auto;
+}
+.ir-options button {
+  text-align: left;
+  gap: 2px;
+}
+.ir-options button:hover {
+  background: #e8f1ff;
+}
+.ir-tools {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.ir-report .ir-tools .ant-btn {
+  padding-inline: 4px;
+  gap: 5px;
+}
+.ir-file {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.ir-file small {
+  display: block;
+  color: #66758a;
+}
+.ir-thumb {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #eef4ff;
+}
+.ir-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ir-report .ir-actions {
+  position: sticky;
+  bottom: 10px;
+  z-index: 3;
+  padding: 12px 16px;
+  display: grid;
+  gap: 10px;
+  box-shadow: 0 2px 15px #172d4a0e;
+  overflow-wrap: anywhere;
+}
+.ir-actions .toolbar {
+  justify-content: flex-end;
+}
+
+@media (min-width: 961px) and (max-width: 1110px), (max-width: 886px) {
+  .ir-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 580px) {
+  .ir-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ir-grid,
+  .ir-report,
+  .ir-grid .stack {
+    gap: 12px;
+  }
+  .ir-card {
+    gap: 13px;
+  }
+  .ir-report input,
+  .ir-report textarea {
+    font-size: 16px;
+    min-width: 0;
+  }
+  .ir-report input[type='datetime-local'] {
+    width: 100%;
+    min-height: 40px;
+  }
+  .ir-report .ant-btn:not(.ant-btn-link),
+  .ir-report .ant-select {
+    min-height: 40px;
+  }
+  .ir-report .ir-actions {
+    bottom: 0;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+  .ir-actions .ant-btn-primary {
+    flex: 1;
+  }
+}

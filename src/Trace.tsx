@@ -18,6 +18,7 @@ import {
 import { api, dateTime } from './api'
 import type { Props } from './api'
 import Scan, { CodeLabel } from './Scan'
+import IncidentLinks from './IncidentLinks'
 import Query from './Query'
 import './trace.css'
 
@@ -836,6 +837,7 @@ function Lookup({ user, param, go }: Props) {
       {!loading && !suggest && result && (
         <>
           <Summary o={result.object} user={user} go={go} />
+          <IncidentLinks code={result.object.code} user={user} go={go} />
           {result.gaps?.length > 0 && (
             <Alert type="warning" showIcon title="追溯证据缺口" description={result.gaps.join('　')} />
           )}

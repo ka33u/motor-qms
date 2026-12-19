@@ -1,0 +1,122 @@
+.incident-links {
+  min-width: 0;
+  background: #fff;
+  padding: 12px 20px;
+  border: 1px solid #e1e6ee;
+  border-radius: 12px;
+  line-height: 1.55;
+}
+.incident-link-head,
+.incident-link-label,
+.incident-link-label h3,
+.incident-link-actions,
+.incident-link-meta,
+.incident-link-tags,
+.incident-link-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.incident-link-head,
+.incident-link-error {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.incident-link-label h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #192d46;
+  font-weight: 600;
+}
+.incident-link-label h3 svg {
+  color: #155bdb;
+}
+.incident-link-label > span,
+.incident-link-meta {
+  color: #63758b;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.incident-link-row,
+.incident-link-error {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e8edf4;
+}
+.incident-link-error {
+  color: #ad382a;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.incident-link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 18px;
+}
+.incident-link-info {
+  overflow-wrap: anywhere;
+}
+.incident-link-title {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  color: #192d46;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.incident-link-title span {
+  color: #155bdb;
+  margin-right: 6px;
+}
+.incident-link-title:hover {
+  color: #155bdb;
+  text-decoration: underline;
+}
+.incident-link-meta {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+}
+.incident-link-tags .ant-tag {
+  margin: 0;
+}
+.incident-links .ant-btn-link {
+  padding-inline: 0;
+}
+.incident-links .ant-btn-icon {
+  display: flex;
+  align-items: center;
+}
+@media (max-width: 720px) {
+  .incident-links {
+    padding: 9px 13px;
+  }
+  .incident-link-label {
+    gap: 6px;
+  }
+  .incident-link-label > span {
+    font-size: 12px;
+  }
+  .incident-links .ant-btn {
+    min-height: 34px;
+    font-size: 13px;
+  }
+  .incident-link-row {
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+  .incident-link-info {
+    grid-column: 1/-1;
+  }
+  .incident-link-title span {
+    display: block;
+  }
+}
+@media print {
+  .incident-links {
+    display: none !important;
+  }
+}

@@ -31,5 +31,8 @@ node tests/accounts_ui.mjs
 node tests/entry_guard_ui.mjs
 node tests/trace_filter_ui.mjs
 node tests/export_history_ui.mjs
+node tests/incident_report_ui.mjs
+node tests/incident_links_ui.mjs
+node tests/incident_flow_ui.mjs
 
 if [ -n "${HD02_SOURCE:-}" ]; then node tests/hd02_ui.mjs; fi

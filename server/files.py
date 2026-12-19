@@ -138,7 +138,10 @@ def guard(db, user, i, lock=False):
 
 
 scope_sql = """ AND (:scope='' OR NOT EXISTS(SELECT 1 FROM file_links l2 JOIN inspections i2 ON i2.id=l2.inspection_id
-    JOIN objects o2 ON o2.id=i2.object_id WHERE l2.file_id=f.id AND o2.work_order<>:scope))"""
+    JOIN objects o2 ON o2.id=i2.object_id WHERE l2.file_id=f.id AND o2.work_order<>:scope))
+    AND (:scope='' OR NOT EXISTS(SELECT 1 FROM incident_files x JOIN incidents d ON d.id=x.incident_id
+    LEFT JOIN objects ob ON ob.id=d.object_id WHERE x.file_id=f.id AND
+    (d.work_order<>:scope OR (d.object_id IS NOT NULL AND ob.work_order<>:scope))))"""
 
 
 @router.get("/inspections/{i}/files")
@@ -199,7 +202,8 @@ def download(
 ):
     f = one(
         db,
-        """SELECT * FROM files f WHERE f.id=:i AND EXISTS(SELECT 1 FROM file_links WHERE file_id=f.id)"""
+        """SELECT * FROM files f WHERE f.id=:i AND (EXISTS(SELECT 1 FROM file_links WHERE file_id=f.id)
+         OR EXISTS(SELECT 1 FROM incident_files WHERE file_id=f.id))"""
         + scope_sql,
         i=fid,
         scope=user["scope"],
