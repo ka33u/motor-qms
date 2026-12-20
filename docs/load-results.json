@@ -1,0 +1,612 @@
+{
+  "environment": {
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.14.9",
+    "cpu": 28,
+    "postgres": "PostgreSQL 16.13 (Homebrew) on aarch64-apple-darwin25.2.0, compiled by Apple clang version 17.0.0 (clang-1700.6.3.2), 64-bit",
+    "shared_buffers": "2GB",
+    "max_wal_size": "8GB",
+    "fsync": "on",
+    "checkpoint_timeout": "15min"
+  },
+  "query_runs": [
+    {
+      "date": "2026-12-20T09:45:47.389297+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1507508,
+        "readings": 30015008,
+        "incidents": 150100,
+        "files": 112,
+        "database_bytes": 11429682199,
+        "revision": "008"
+      },
+      "api": {
+        "motor": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 325.22,
+          "p50_ms": 49.41,
+          "p95_ms": 71.23,
+          "p99_ms": 72.09,
+          "max_ms": 72.43
+        },
+        "batch": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 348.79,
+          "p50_ms": 50.56,
+          "p95_ms": 55.53,
+          "p99_ms": 58.38,
+          "max_ms": 59.22
+        },
+        "incident_link": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 508.5,
+          "p50_ms": 29.91,
+          "p95_ms": 46.09,
+          "p99_ms": 47.94,
+          "max_ms": 48.94,
+          "matched": [
+            1,
+            2
+          ]
+        },
+        "incidents": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 419.96,
+          "p50_ms": 36.88,
+          "p95_ms": 44.76,
+          "p99_ms": 46.16,
+          "max_ms": 48.04,
+          "matched": [
+            2308
+          ]
+        },
+        "summary": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 269.71,
+          "p50_ms": 54.29,
+          "p95_ms": 76.09,
+          "p99_ms": 78.42,
+          "max_ms": 79.11
+        },
+        "home": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 267.77,
+          "p50_ms": 56.54,
+          "p95_ms": 72.43,
+          "p99_ms": 76.64,
+          "max_ms": 77.42
+        },
+        "inspections": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 441.23,
+          "p50_ms": 33.91,
+          "p95_ms": 44.05,
+          "p99_ms": 44.56,
+          "max_ms": 44.98,
+          "matched": [
+            1507508
+          ]
+        },
+        "filtered": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 35.73,
+          "p50_ms": 538.33,
+          "p95_ms": 593.33,
+          "p99_ms": 595.34,
+          "max_ms": 595.37,
+          "matched": [
+            29440
+          ]
+        },
+        "readings": {
+          "concurrency": 20,
+          "samples": 100,
+          "errors": 0,
+          "rps": 330.74,
+          "p50_ms": 47.14,
+          "p95_ms": 58.61,
+          "p99_ms": 61.65,
+          "max_ms": 63.29,
+          "matched": [
+            30015008
+          ]
+        }
+      },
+      "browser": {
+        "started_at": "2026-12-20T01:45:54.511Z",
+        "finished_at": "2026-12-20T01:45:59.887Z",
+        "browser": "159.0.8154.108",
+        "viewport": {
+          "width": 1440,
+          "height": 960
+        },
+        "prefix": "LOAD",
+        "sampling": "spread",
+        "timeout_ms": 45000,
+        "concurrency": 20,
+        "rounds": 5,
+        "planned_samples": 200,
+        "samples": 200,
+        "successful": 200,
+        "errors": 0,
+        "error_details": [],
+        "unit": "ms",
+        "max_submit_skew_ms": 22,
+        "M": {
+          "samples": 100,
+          "successful": 100,
+          "errors": 0,
+          "unique_codes": 100,
+          "population": 150000,
+          "p50": 189.1,
+          "p95": 223.4,
+          "p99": 230.1,
+          "max": 237,
+          "target_ms": 2000,
+          "passed": true
+        },
+        "B": {
+          "samples": 100,
+          "successful": 100,
+          "errors": 0,
+          "unique_codes": 100,
+          "population": 15000,
+          "p50": 187.2,
+          "p95": 233.3,
+          "p99": 237,
+          "max": 237.1,
+          "target_ms": 3000,
+          "passed": true
+        },
+        "passed": true
+      },
+      "export": {
+        "rows": 29440,
+        "first_page": 20,
+        "bytes": 10329817,
+        "seconds": 1.197
+      }
+    },
+    {
+      "date": "2026-12-20T09:46:03.110096+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1507508,
+        "readings": 30015008,
+        "incidents": 150100,
+        "files": 112,
+        "database_bytes": 11429682199,
+        "revision": "008"
+      },
+      "api": {
+        "motor": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 353.2,
+          "p50_ms": 83.38,
+          "p95_ms": 119.68,
+          "p99_ms": 124.95,
+          "max_ms": 125.87
+        },
+        "batch": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 359.32,
+          "p50_ms": 69.25,
+          "p95_ms": 107.74,
+          "p99_ms": 109.82,
+          "max_ms": 110.13
+        },
+        "incident_link": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 546.77,
+          "p50_ms": 50.21,
+          "p95_ms": 71.37,
+          "p99_ms": 75.11,
+          "max_ms": 76.83,
+          "matched": [
+            1,
+            2
+          ]
+        },
+        "incidents": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 445.29,
+          "p50_ms": 58.78,
+          "p95_ms": 85.28,
+          "p99_ms": 86.98,
+          "max_ms": 90.48,
+          "matched": [
+            2308
+          ]
+        },
+        "summary": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 306.25,
+          "p50_ms": 89.12,
+          "p95_ms": 125.32,
+          "p99_ms": 132.88,
+          "max_ms": 134.97
+        },
+        "home": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 271.78,
+          "p50_ms": 99.12,
+          "p95_ms": 143.33,
+          "p99_ms": 153.29,
+          "max_ms": 158.48
+        },
+        "inspections": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 454.36,
+          "p50_ms": 58.02,
+          "p95_ms": 83.98,
+          "p99_ms": 86.29,
+          "max_ms": 87.71,
+          "matched": [
+            1507508
+          ]
+        },
+        "filtered": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 38.64,
+          "p50_ms": 680.53,
+          "p95_ms": 1036.56,
+          "p99_ms": 1046.11,
+          "max_ms": 1050.34,
+          "matched": [
+            29440
+          ]
+        },
+        "readings": {
+          "concurrency": 40,
+          "samples": 200,
+          "errors": 0,
+          "rps": 351.4,
+          "p50_ms": 74.7,
+          "p95_ms": 112.29,
+          "p99_ms": 114.25,
+          "max_ms": 115.51,
+          "matched": [
+            30015008
+          ]
+        }
+      }
+    },
+    {
+      "date": "2026-12-20T09:46:15.144521+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1507508,
+        "readings": 30015008,
+        "incidents": 150100,
+        "files": 112,
+        "database_bytes": 11429698583,
+        "revision": "008"
+      },
+      "api": {
+        "mixed": {
+          "concurrency": 60,
+          "samples": 2700,
+          "errors": 0,
+          "rps": 109.39,
+          "p50_ms": 107.6,
+          "p95_ms": 509.43,
+          "p99_ms": 556.19,
+          "max_ms": 598.71,
+          "operations": {
+            "motor": 300,
+            "batch": 300,
+            "incident_link": 300,
+            "incidents": 300,
+            "summary": 300,
+            "home": 300,
+            "inspections": 300,
+            "filtered": 300,
+            "readings": 300
+          }
+        }
+      }
+    },
+    {
+      "date": "2026-12-20T09:44:24.473609+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1507508,
+        "readings": 30015008,
+        "incidents": 150100,
+        "files": 112,
+        "database_bytes": 11429600279,
+        "revision": "008"
+      },
+      "api": {
+        "mixed": {
+          "concurrency": 80,
+          "samples": 720,
+          "errors": 0,
+          "rps": 129.39,
+          "p50_ms": 137.12,
+          "p95_ms": 557.86,
+          "p99_ms": 617.69,
+          "max_ms": 658.21,
+          "operations": {
+            "motor": 80,
+            "batch": 80,
+            "incident_link": 80,
+            "incidents": 80,
+            "summary": 80,
+            "home": 80,
+            "inspections": 80,
+            "filtered": 80,
+            "readings": 80
+          }
+        }
+      }
+    }
+  ],
+  "write_runs": [
+    {
+      "date": "2026-12-20T09:42:07.920056+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1500008,
+        "readings": 30000008,
+        "incidents": 150000,
+        "files": 6,
+        "database_bytes": 11358297111,
+        "revision": "008"
+      },
+      "api": {},
+      "reports": {
+        "concurrency": 20,
+        "created": 100,
+        "files": 100,
+        "bytes_per_file": 2097152,
+        "errors": 0,
+        "submit": {
+          "samples": 100,
+          "p50_ms": 103.19,
+          "p95_ms": 133.57,
+          "p99_ms": 134.43,
+          "max_ms": 135.48
+        },
+        "retry": {
+          "samples": 100,
+          "p50_ms": 78.51,
+          "p95_ms": 99.62,
+          "p99_ms": 100.43,
+          "max_ms": 101.73
+        },
+        "download": {
+          "samples": 100,
+          "p50_ms": 73.77,
+          "p95_ms": 78.85,
+          "p99_ms": 79.16,
+          "max_ms": 79.27
+        }
+      },
+      "csv": {
+        "motors": 1000,
+        "concurrency": 1,
+        "rows": 1000,
+        "rounds": 5,
+        "total_rows": 5000,
+        "confirmed_rows": 5000,
+        "created": 2500,
+        "succeeded": 5,
+        "failed": 0,
+        "skipped": 0,
+        "errors": [],
+        "preview": {
+          "count": 5,
+          "p50_ms": 215.58,
+          "p95_ms": 223.43,
+          "max_ms": 223.43
+        },
+        "confirm": {
+          "count": 5,
+          "p50_ms": 994.43,
+          "p95_ms": 1045.89,
+          "max_ms": 1045.89
+        },
+        "replay": {
+          "count": 5,
+          "p50_ms": 70.51,
+          "p95_ms": 72.8,
+          "max_ms": 72.8
+        }
+      },
+      "after": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1502508,
+        "readings": 30005008,
+        "incidents": 150100,
+        "files": 111,
+        "database_bytes": 11382291479,
+        "revision": "008"
+      }
+    },
+    {
+      "date": "2026-12-20T09:42:19.106038+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1502508,
+        "readings": 30005008,
+        "incidents": 150100,
+        "files": 111,
+        "database_bytes": 11382291479,
+        "revision": "008"
+      },
+      "api": {},
+      "csv": {
+        "motors": 1000,
+        "concurrency": 1,
+        "rows": 10000,
+        "rounds": 1,
+        "total_rows": 10000,
+        "confirmed_rows": 10000,
+        "created": 5000,
+        "succeeded": 1,
+        "failed": 0,
+        "skipped": 0,
+        "errors": [],
+        "preview": {
+          "count": 1,
+          "p50_ms": 2149.4,
+          "p95_ms": 2149.4,
+          "max_ms": 2149.4
+        },
+        "confirm": {
+          "count": 1,
+          "p50_ms": 10558.6,
+          "p95_ms": 10558.6,
+          "max_ms": 10558.6
+        },
+        "replay": {
+          "count": 1,
+          "p50_ms": 674.4,
+          "p95_ms": 674.4,
+          "max_ms": 674.4
+        }
+      },
+      "after": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1507508,
+        "readings": 30015008,
+        "incidents": 150100,
+        "files": 112,
+        "database_bytes": 11429461015,
+        "revision": "008"
+      }
+    },
+    {
+      "date": "2026-12-20T09:46:53.417555+08:00",
+      "motors": 150000,
+      "before": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1507508,
+        "readings": 30015008,
+        "incidents": 150100,
+        "files": 112,
+        "database_bytes": 11429723159,
+        "revision": "008"
+      },
+      "api": {},
+      "reports": {
+        "concurrency": 20,
+        "created": 100,
+        "files": 100,
+        "bytes_per_file": 2097152,
+        "errors": 0,
+        "submit": {
+          "samples": 100,
+          "p50_ms": 113.52,
+          "p95_ms": 152.3,
+          "p99_ms": 153.12,
+          "max_ms": 153.17
+        },
+        "retry": {
+          "samples": 100,
+          "p50_ms": 85.72,
+          "p95_ms": 120.43,
+          "p99_ms": 122.03,
+          "max_ms": 123.37
+        },
+        "download": {
+          "samples": 100,
+          "p50_ms": 86.82,
+          "p95_ms": 94.43,
+          "p99_ms": 95.66,
+          "max_ms": 96.45
+        }
+      },
+      "csv": {
+        "motors": 1000,
+        "concurrency": 1,
+        "rows": 1000,
+        "rounds": 5,
+        "total_rows": 5000,
+        "confirmed_rows": 5000,
+        "created": 2500,
+        "succeeded": 5,
+        "failed": 0,
+        "skipped": 0,
+        "errors": [],
+        "preview": {
+          "count": 5,
+          "p50_ms": 239.13,
+          "p95_ms": 264.15,
+          "max_ms": 264.15
+        },
+        "confirm": {
+          "count": 5,
+          "p50_ms": 1082.5,
+          "p95_ms": 1089.04,
+          "max_ms": 1089.04
+        },
+        "replay": {
+          "count": 5,
+          "p50_ms": 75.87,
+          "p95_ms": 94.27,
+          "max_ms": 94.27
+        }
+      },
+      "after": {
+        "objects": 315009,
+        "assemblies": 300006,
+        "inspections": 1510008,
+        "readings": 30020008,
+        "incidents": 150200,
+        "files": 217,
+        "database_bytes": 11453324311,
+        "revision": "008"
+      }
+    }
+  ]
+}

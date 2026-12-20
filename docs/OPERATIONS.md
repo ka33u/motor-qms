@@ -122,3 +122,15 @@ macOS 27.2.1 arm64、28 个逻辑 CPU，Python 3.14.9、单进程 Uvicorn、Post
 ### 每日异常的恢复核验
 
 迁移 007 后，异常单、处理事件和原件关联随 PostgreSQL 备份。现场附件使用原有 files 目录。2026-12-19 执行 `.venv/bin/python -m scripts.acceptance_ops --only-restore`，在独立库中写入关联 M-001 检验单的模拟异常、提交一份 CSV 并认领。重启数据库后备份，恢复至新库和新文件目录。7 份原件共 313 字节通过备份与恢复核验。恢复后确认异常单号、检验单 ID、处理中状态和两条事件，通过鉴权接口下载该 CSV，内容与 SHA-256 均一致。
+
+### 迁移 008 与大样本压测
+
+参阅[分档压力测试](LOAD_TEST.md)。升级前备份，在维护窗口运行迁移。008 在同一事务内对检验单和读数表加锁、建立时间分页索引、统计已有记录并安装语句级触发器。期间会阻塞写入。应用启动时会自动升级，业务大库请为索引、日志和初始计数预留空间与时间。常规写入、退回后改录、导入及回滚随业务事务维护计数，不依赖缓存。勿停用触发器或手工编辑累计值。
+
+恢复后用同一条只读 SQL 验证两项都为真。恢复旧版本备份时先升级至 008，再执行核对。
+
+```sql
+SELECT sum(inspections) = (SELECT count(*) FROM inspections) AS sheets_ok,
+       sum(readings) = (SELECT count(*) FROM readings) AS readings_ok
+FROM list_totals;
+```

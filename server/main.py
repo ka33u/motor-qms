@@ -1,15 +1,27 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DataError, IntegrityError
 
-from . import admin, core, files, hd02, imports, incidents, inspection, master, objects, trace
+from . import (
+    admin,
+    core,
+    files,
+    hd02,
+    imports,
+    incidents,
+    inspection,
+    master,
+    objects,
+    trace,
+)
 from .core import ROOT
 from .files import LIMIT
 
@@ -17,7 +29,8 @@ from .files import LIMIT
 @asynccontextmanager
 async def lifespan(app):
     admin.recover_exports()
-    yield
+    # A per-event-loop limit. Leave room for independent export transactions.
+    yield {"db_slots": asyncio.Semaphore(core.POOL_SIZE + core.MAX_OVERFLOW - 2)}
 
 
 app = FastAPI(title="电机检验与质量追溯系统", version="1.2.0", lifespan=lifespan)
@@ -65,7 +78,9 @@ async def invalid(req, exc):
 
 
 for mod in [core, files, hd02, inspection, imports, objects, trace, master, admin, incidents]:
-    app.include_router(mod.router, prefix="/api")
+    app.include_router(
+        mod.router, prefix="/api", dependencies=[Depends(core.finish_writes, scope="function")]
+    )
 
 frontend = ROOT / "dist"
 if core.engine.url.database.startswith("quality_test") and os.getenv("QMS_TEST_UI") == "1":

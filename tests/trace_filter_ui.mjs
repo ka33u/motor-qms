@@ -30,9 +30,22 @@ async function search(action) {
   ])
   assert.equal(response.status(), 200, await response.text())
   const data = await response.json()
+  // Two different filters can both fill ten rows. Wait for the response's
+  // actual evidence rows and an enabled form before submitting the next filter.
   await page.waitForFunction(
-    (n) => document.querySelectorAll('.mt-reverse .mt-table tbody tr').length === n,
-    data.items.length
+    (codes) => {
+      const list = document.querySelector('.mt-reverse')
+      const submit = list?.querySelector('button[type="submit"]')
+      const actual = [...(list?.querySelectorAll('tbody tr button.link') || [])]
+      return (
+        submit &&
+        !submit.disabled &&
+        !submit.classList.contains('ant-btn-loading') &&
+        actual.length === codes.length &&
+        actual.every((el, i) => el.textContent.trim() === codes[i])
+      )
+    },
+    data.items.map((item) => item.code)
   )
   return data
 }

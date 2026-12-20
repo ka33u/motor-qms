@@ -856,10 +856,48 @@ _READING_FIELDS = f""", r.id AS reading_id,r.inspection_id,r.item_code,a.item_na
     COALESCE(i.details->>'质量水平 C类', '') AS quality_level_c"""
 
 
+def _count_query(detail, where, read, joins, params):
+    # The response includes several many-to-one display joins. They cannot affect
+    # cardinality, and the count needs only the tables referenced by filters.
+    if not where and not read:
+        column = "readings" if detail else "inspections"
+        return f"SELECT sum({column})::bigint AS n FROM list_totals"
+    sheets = " FROM inspections i"
+    if "o" in joins:
+        sheets += " JOIN objects o ON o.id=i.object_id"
+    if "u" in joins:
+        sheets += " JOIN users u ON u.id=i.inspector_id"
+    if not detail:
+        return "SELECT count(*) AS n" + sheets + " WHERE " + " AND ".join(where)
+
+    items = ""
+    if "a" in joins:
+        items = " JOIN inspection_items a ON a.inspection_id=r.inspection_id AND a.item_code=r.item_code"
+    # On short inspection-date windows, PostgreSQL can otherwise hash-join the
+    # entire readings table. Count each candidate sheet via readings_sheet.
+    since = params.get("from_date")
+    until = params.get("to_date") or datetime.now(LOCAL)
+    if "scope" in params or (since and until - since <= timedelta(days=180)):
+        tests = " AND ".join(["r.inspection_id=i.id", *read])
+        return f"""SELECT coalesce(sum(x.matches),0)::bigint AS n {sheets}
+                  CROSS JOIN LATERAL (SELECT count(*) AS matches FROM readings r {items}
+                    WHERE {tests}) x WHERE {" AND ".join(where)}"""
+    return (
+        "SELECT count(*) AS n"
+        + sheets
+        + " JOIN readings r ON r.inspection_id=i.id"
+        + items
+        + " WHERE "
+        + " AND ".join(where + read)
+    )
+
+
 def _query(user, filters, detail):
     f = {k: _str(v) for k, v in filters.items() if _str(v)}
     params, where, read = {}, [], []
+    joins = set()
     if user["scope"]:
+        joins.add("o")
         params["scope"] = user["scope"]
         where.append("o.work_order=:scope")
     queue = f.get("queue")
@@ -905,10 +943,12 @@ def _query(user, filters, detail):
     }
     for key, column in exact.items():
         if key in f:
+            joins.add(column.split(".")[0])
             params[key] = f[key]
             (read if column.startswith(("a.", "r.")) else where).append(f"{column}=:{key}")
     for key, columns in matches.items():
         if key in f:
+            joins.update(c.split(".")[0] for c in columns)
             escaped = f[key].replace("!", "!!").replace("%", "!%").replace("_", "!_")
             params[key] = "%" + escaped + "%"
             group = read if columns[0].startswith(("a.", "r.")) else where
@@ -932,7 +972,6 @@ def _query(user, filters, detail):
 
     selection, source = _LIST, _BASE
     if detail:
-        where.extend(read)
         selection += _READING_FIELDS
         source += _READING_JOIN + " JOIN users m ON m.id=r.measured_by "
     elif read:
@@ -942,6 +981,9 @@ def _query(user, filters, detail):
             + " AND ".join(read)
             + ")"
         )
+    counter = _count_query(detail, where, read, joins, params)
+    if detail:
+        where.extend(read)
     if where:
         source += " WHERE " + " AND ".join(where)
     order = "ASC" if f.get("order", "").lower() in ("asc", "ascend") else "DESC"
@@ -958,37 +1000,42 @@ def _query(user, filters, detail):
     if detail:
         columns.update(value="r.value", measured_at="r.measured_at", item="a.item_name")
     col = columns.get(f.get("sort"), "i.id")
-    sort = f" ORDER BY {col} {order} NULLS LAST"
+    # Explicit DESC NULLS LAST defeats a backwards B-tree scan on NOT NULL columns.
+    sort = f" ORDER BY {col} {order}"
+    if col == "r.value":
+        sort += " NULLS LAST"
     if col != "i.id":
         sort += f",i.id {order}"
     if detail:
         sort += ",r.id ASC"
-    return selection, source, sort, params
+    return selection, source, sort, params, counter
 
 
 def list_inspections(db, user, filters, detail=False):
     page = _int(filters.get("page", 1), "页码")
     size = _int(filters.get("size", 20), "每页数量", 1, 500)
-    fields, source, sort, params = _query(user, filters, detail)
-    total = one(db, "SELECT count(*) AS n " + source, **params)["n"]
-    result = (
-        rows(
-            db,
-            f"SELECT {fields} {source} {sort} LIMIT :lim OFFSET :offset",
-            lim=size,
-            offset=(page - 1) * size,
-            **params,
-        )
-        if total
-        else []
+    fields, source, sort, params, counter = _query(user, filters, detail)
+    # Count and page use one MVCC snapshot. Keep the count even past the last page.
+    result = rows(
+        db,
+        f"""SELECT t.n AS matched,p.* FROM ({counter}) t
+        LEFT JOIN LATERAL (SELECT {fields} {source} {sort} LIMIT :lim OFFSET :offset) p
+        ON true""",
+        lim=size,
+        offset=(page - 1) * size,
+        **params,
     )
+    total = result[0]["matched"]
+    result = [row for row in result if row["id"] is not None]
+    for row in result:
+        del row["matched"]
     return {"items": result, "total": total, "page": page, "size": size}
 
 
 def export_rows(db, user, filters, detail=True):
     """Yield every scoped match without a limit or loading it all into memory."""
     require(user, "supervisor", "engineer")
-    fields, source, sort, params = _query(user, filters, detail)
+    fields, source, sort, params, _ = _query(user, filters, detail)
     query = text(f"SELECT {fields} {source} {sort}").execution_options(yield_per=1000)
     with db.execute(query, params) as result:
         for row in result.mappings():

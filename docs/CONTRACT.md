@@ -13,6 +13,7 @@ PostgreSQL 为业务事实源。主键和外键保持稳定，编号用于显示
 | inspections | no 单号、object_id、template_id、snapshot、inspected_at、device、details、inspector_id、reviewer_id、reason、review_reason | 建单冻结版本及项目，保留当时图纸、工序。parent_id 指向上次检验，root_id 指向初检。details 存扩展业务字段 |
 | inspection_creation | inspector_id、client_request_id、request_sha256、inspection_id | 检验员及请求 UUID 唯一对应一张手工检验单，重试须核对请求内容和当前授权 |
 | inspection_items | inspection_id、item_code、item_name、criteria | 每单每项目一行，联合主键，保留判据 |
+| list_totals | bucket、inspections、readings | 008 迁移新增的分页总数。初始值和有符号增量分行存放，各列求和为精确值。仅用于全工单且无筛选的列表，业务事实以检验单和读数为准 |
 | readings | inspection_id、item_code、sample、point、condition、raw、unit、value、converted、basis、instrument、measured_by、measured_at、result、reason | 多次读数独立编号，关联单据项目。value 与 converted 用 NUMERIC，API 读回精确字符串，原始输入独立保存 |
 | files | name、storage_key、size、sha256、mime、created_by、created_at | 每份原件独立随机键。files/前两位/完整键。多实例须共用同一受控卷 |
 | file_links | file_id、inspection_id、upload_request_id | 多对多。预览、缩略图与下载逐次验证所有关联工单，未完整授权时不显示共享原件 |

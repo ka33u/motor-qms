@@ -85,6 +85,7 @@ bash scripts/trial.sh
 - [API 文档](http://127.0.0.1:8820/docs) · [OpenAPI](http://127.0.0.1:8820/openapi.json) · [健康检查](http://127.0.0.1:8820/api/health)。本机只监听回环地址。手机实机使用需配置内网 HTTPS。
 - 端口已占用时先检查健康接口。页面无法访问时检查启动窗口和 `.local/pg.log`。登录失效请重新登录。导入预览过期请重新选择文件并校验。数据库和原件须成对备份，禁止用清库处理启动问题。
 - 在已安装依赖与 Chrome 的 Mac 上，`bash scripts/accept.sh` 自动新建隔离测试库并从 8821 运行端到端测试。`.venv/bin/python -m scripts.acceptance_ops --browser` 另建独立临时 PostgreSQL 集群执行恢复和小样本并发测试。不要对在用库直接运行测试。
+- 运行 `.venv/bin/python -m scripts.load_benchmark` 可在临时集群验证追溯、每日异常、检验查询及批量导入。默认 100 台电机。扩大规模、并发提交带附件的异常和浏览器实测方法见[分档压力测试](docs/LOAD_TEST.md)。
 - 生产默认无样例。`.local/` 包含口令、数据库、原件、备份等私有文件，不随代码复制。正式迁移、运维和新机部署请按相应指南执行。
 
 ## 设计参考

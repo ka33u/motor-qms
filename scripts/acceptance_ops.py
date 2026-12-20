@@ -38,7 +38,7 @@ def url(env, name):
 
 
 @contextmanager
-def database(folder):
+def database(folder, *, large=False):
     # Never inherit a live DSN or PG* cluster settings from the invoking environment.
     env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
     env.update(
@@ -52,13 +52,15 @@ def database(folder):
     )
     env["DATABASE_URL"] = url(env, NAME)
     run(env, "initdb", "-E", "UTF8", "--locale=C", "--auth-local=peer", "--auth-host=reject")
+    # Only the disposable load-test instance gets larger buffers and WAL headroom.
+    options = "-c shared_buffers=2GB -c max_wal_size=8GB -c checkpoint_timeout=15min" if large else ""
     run(
         env,
         "pg_ctl",
         "-l",
         str(folder / "postgres.log"),
         "-o",
-        f"-k '{folder}' -p 55489 -c listen_addresses=''",
+        f"-k '{folder}' -p 55489 -c listen_addresses='' {options}",
         "-w",
         "start",
     )
@@ -75,6 +77,12 @@ def sql(env, statement, name=NAME):
 
 
 def evidence(env, name=NAME):
+    assert sql(
+        env,
+        """SELECT sum(inspections)=(SELECT count(*) FROM inspections),
+                      sum(readings)=(SELECT count(*) FROM readings) FROM list_totals""",
+        name,
+    ) == [(True, True)]
     data = sql(
         env,
         """SELECT m.code,m.serial_no,p.code,a.position,a.installed_at,

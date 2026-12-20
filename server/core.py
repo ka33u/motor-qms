@@ -22,11 +22,12 @@ DATABASE = os.getenv("DATABASE_URL") or URL.create(
     database=os.getenv("QMS_DB", "quality"),
     query={"host": str(ROOT / ".local/run"), "port": "55486"},
 )
+POOL_SIZE, MAX_OVERFLOW = 12, 14
 engine = create_engine(
     DATABASE,
     pool_pre_ping=True,
-    pool_size=12,
-    max_overflow=14,
+    pool_size=POOL_SIZE,
+    max_overflow=MAX_OVERFLOW,
     connect_args={"options": "-c timezone=Asia/Shanghai"},
 )
 Session = sessionmaker(engine, expire_on_commit=False)
@@ -46,9 +47,26 @@ def clear_originals(db):
     db.info.pop("new_originals", None)
 
 
-def get_db():
+async def request_slot(request: Request):
+    # Queue without occupying a worker thread. Otherwise a burst of logins or
+    # lookups can leave every worker waiting for a connection held by a request
+    # that still needs a worker to finish. Release only after session cleanup.
+    async with request.state.db_slots:
+        yield
+
+
+def get_db(_slot=Depends(request_slot)):
     with Session.begin() as db:
         yield db
+
+
+def finish_writes(request: Request, db=Depends(get_db)):
+    # FastAPI's request-scoped session stays open until the last response byte
+    # (needed by streaming exports). A mutation must commit BEFORE HTTP success,
+    # so an immediate list refresh cannot observe a stale pre-commit snapshot.
+    yield
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        db.commit()
 
 
 def execute(db, sql, **params):
@@ -231,7 +249,11 @@ def logout_others(request: Request, db=Depends(get_db), user=Depends(current_use
 
 @router.post("/account/password")
 def change_password(
-    body: PasswordChange, request: Request, response: Response, db=Depends(get_db), user=Depends(session_user)
+    body: PasswordChange,
+    request: Request,
+    response: Response,
+    db=Depends(get_db),
+    user=Depends(session_user),
 ):
     row = lock_account(db, user, request)
     check_password(row["password_hash"], body.current_password, request, user["username"])
